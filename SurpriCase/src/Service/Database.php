@@ -85,13 +85,55 @@ final class Database
                 email VARCHAR(254) NOT NULL PRIMARY KEY,
                 code_hash VARCHAR(255) NOT NULL,
                 expires_at BIGINT NOT NULL,
+                failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
                 first_name VARCHAR(120) NOT NULL DEFAULT '',
                 last_name VARCHAR(120) NOT NULL DEFAULT ''
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS login_code_rate_limits (
+                bucket_hash CHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+                window_started_at BIGINT UNSIGNED NOT NULL,
+                attempt_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                INDEX idx_login_code_rate_window (window_started_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS newsletter_subscribers (
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 email VARCHAR(254) NOT NULL UNIQUE,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                unsubscribe_token CHAR(48) CHARACTER SET ascii NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                user_id INT UNSIGNED NULL,
+                consent_source VARCHAR(32) NOT NULL DEFAULT 'legacy',
+                subscribed_at DATETIME NULL,
+                unsubscribed_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_newsletter_user (user_id),
+                UNIQUE KEY uniq_newsletter_unsubscribe_token (unsubscribe_token),
+                CONSTRAINT fk_newsletter_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS newsletter_campaigns (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                subject VARCHAR(200) NOT NULL,
+                body TEXT NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'draft',
+                recipient_count INT UNSIGNED NOT NULL DEFAULT 0,
+                sent_count INT UNSIGNED NOT NULL DEFAULT 0,
+                failed_count INT UNSIGNED NOT NULL DEFAULT 0,
+                created_by INT UNSIGNED NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at DATETIME NULL,
+                INDEX idx_newsletter_campaign_created (created_at),
+                CONSTRAINT fk_newsletter_campaign_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS newsletter_campaign_deliveries (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                campaign_id BIGINT UNSIGNED NOT NULL,
+                recipient_email VARCHAR(254) NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'queued',
+                error_message VARCHAR(500) NULL,
+                sent_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_campaign_recipient (campaign_id, recipient_email),
+                INDEX idx_campaign_delivery_status (campaign_id, status),
+                CONSTRAINT fk_campaign_delivery_campaign FOREIGN KEY (campaign_id) REFERENCES newsletter_campaigns(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS seller_profiles (
                 id TINYINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -312,6 +354,26 @@ final class Database
         foreach ($userColumns as $column => $definition) {
             $this->ensureColumn('users', $column, $definition);
         }
+
+        $this->ensureColumn('login_codes', 'newsletter_opt_in', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('login_codes', 'failed_attempts', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
+        $this->ensureColumn('newsletter_subscribers', 'unsubscribe_token', 'CHAR(48) CHARACTER SET ascii NULL');
+        $this->ensureColumn('newsletter_subscribers', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
+        $this->ensureColumn('newsletter_subscribers', 'user_id', 'INT UNSIGNED NULL');
+        $this->ensureColumn('newsletter_subscribers', 'consent_source', "VARCHAR(32) NOT NULL DEFAULT 'legacy'");
+        $this->ensureColumn('newsletter_subscribers', 'subscribed_at', 'DATETIME NULL');
+        $this->ensureColumn('newsletter_subscribers', 'unsubscribed_at', 'DATETIME NULL');
+        $this->ensureColumn('newsletter_campaigns', 'created_by', 'INT UNSIGNED NULL');
+        $hasUnsubscribeIndex = $this->pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'newsletter_subscribers' AND INDEX_NAME = 'uniq_newsletter_unsubscribe_token'")->fetchColumn();
+        if (!(int) $hasUnsubscribeIndex) {
+            $this->pdo->exec('ALTER TABLE newsletter_subscribers ADD UNIQUE INDEX uniq_newsletter_unsubscribe_token (unsubscribe_token)');
+        }
+        $missingTokens = $this->pdo->query('SELECT id FROM newsletter_subscribers WHERE unsubscribe_token IS NULL')->fetchAll(PDO::FETCH_COLUMN);
+        $setToken = $this->pdo->prepare('UPDATE newsletter_subscribers SET unsubscribe_token = ?, subscribed_at = COALESCE(subscribed_at, created_at) WHERE id = ?');
+        foreach ($missingTokens as $subscriberId) {
+            $setToken->execute([bin2hex(random_bytes(24)), $subscriberId]);
+        }
+        $this->pdo->exec('UPDATE newsletter_subscribers ns JOIN users u ON u.email = ns.email SET ns.user_id = u.id WHERE ns.user_id IS NULL');
 
         // Make the calendar-to-order-item relationship nullable for existing demo calendars.
         $this->ensureColumn('calendars', 'order_item_id', 'BIGINT UNSIGNED NULL');
