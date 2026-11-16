@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="aurora" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#69e4c0" stop-opacity="0"/>
+      <stop offset=".48" stop-color="#69e4c0" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#ac86e8" stop-opacity=".04"/>
+    </linearGradient>
+    <linearGradient id="mountain" x2="0" y2="1">
+      <stop stop-color="#9ab5b3" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#314f59" stop-opacity=".8"/>
+    </linearGradient>
+    <linearGradient id="snow" x2="0" y2="1">
+      <stop stop-color="#e8f0e9" stop-opacity=".92"/>
+      <stop offset="1" stop-color="#a8c1bf" stop-opacity=".86"/>
+    </linearGradient>
+    <linearGradient id="house" x2="0" y2="1">
+      <stop stop-color="#8c6255"/>
+      <stop offset="1" stop-color="#453a43"/>
+    </linearGradient>
+  </defs>
+  <!-- Northern lights -->
+  <path d="M-80 205C180 20 347 170 563 96S958 13 1134 120s313 72 531-86v183c-238 163-364 65-545 17s-328 24-527 3S198 172-80 324z" fill="url(#aurora)"/>
+  <path d="M205 0c170 96 272 83 410 24s251-28 390 56 281 92 520 8v68c-245 105-375 62-543-5s-275-81-418-26S304 190 205 128z" fill="#9cebd1" opacity=".09"/>
+  <!-- Distant snowy peaks -->
+  <path d="M0 630 170 420l95 112 190-285 190 274 145-190 224 297 179-342 193 278 126-130 188 243v230H0z" fill="url(#mountain)"/>
+  <path d="m365 360 80 161-48-35-36 15-30-28-44 36zm630 155 77-147 76 163-49-31-29 18-39-29-29 20z" fill="#eef4e9" opacity=".63"/>
+  <!-- Snowy evergreen ridge -->
+  <path d="m0 745 70-120-30 8 60-126 61 126-31-8 81 161 73-133-34 8 65-132 65 132-34-8 97 196 75-147-35 8 67-137 68 137-34-8 91 183 74-145-34 8 67-134 68 134-34-8 102 204 74-149-35 8 67-137 68 137-34-8 105 210 76-151-36 8 69-139 69 139-35-8 93 186 77-154-36 8 70-140 70 140-36-8 106 212 77-154-36 8 70-141 70 141-36-8 104 208 75-150-35 8 68-137 69 137-35-8 101 202v250H0z" fill="#163e3b" opacity=".92"/>
+  <!-- Snow field and village -->
+  <path d="M0 833c185-72 309-13 463-39s280-97 445-44 286 5 397-24 194 12 295 62v312H0z" fill="url(#snow)"/>
+  <path d="M0 898c211-61 354-7 515-20s308-81 467-31 339 18 618-35v288H0z" fill="#dce8df" opacity=".68"/>
+  <!-- Little houses -->
+  <g fill="url(#house)" stroke="#d9e7db" stroke-width="8" stroke-linejoin="round">
+    <path d="m125 890 112-106 118 106v144H125z"/><path d="m520 875 128-122 132 122v165H520z"/>
+    <path d="m895 887 106-99 110 99v153H895z"/><path d="m1240 884 122-115 126 115v162h-248z"/>
+  </g>
+  <g fill="#f5d78b" opacity=".96">
+    <path d="M171 919h43v52h-43zm97 0h43v52h-43zM570 914h48v57h-48zm93 0h48v57h-48zM930 917h42v52h-42zm88 0h42v52h-42zM1280 916h48v58h-48zm96 0h48v58h-48z"/>
+  </g>
+  <!-- Red shutters framing each glowing window -->
+  <g fill="#a43e43" stroke="#713039" stroke-width="2">
+    <path d="M162 916h8v58h-8z M214 916h8v58h-8z M260 916h8v58h-8z M311 916h8v58h-8z
+      M561 911h9v63h-9z M618 911h9v63h-9z M654 911h9v63h-9z M711 911h9v63h-9z
+      M920 914h8v58h-8z M972 914h8v58h-8z M1010 914h8v58h-8z M1060 914h8v58h-8z
+      M1271 913h9v64h-9z M1328 913h9v64h-9z M1367 913h9v64h-9z M1424 913h9v64h-9z"/>
+  </g>
+  <g stroke="#d98678" stroke-width="2" opacity=".8">
+    <path d="M162 930h8m-8 20h8 M214 930h8m-8 20h8 M260 930h8m-8 20h8 M311 930h8m-8 20h8
+      M561 928h9m-9 22h9 M618 928h9m-9 22h9 M654 928h9m-9 22h9 M711 928h9m-9 22h9
+      M920 929h8m-8 20h8 M972 929h8m-8 20h8 M1010 929h8m-8 20h8 M1060 929h8m-8 20h8
+      M1271 929h9m-9 22h9 M1328 929h9m-9 22h9 M1367 929h9m-9 22h9 M1424 929h9m-9 22h9"/>
+  </g>
+  <g fill="#fff9e9">
+    <path d="m105 891 131-127 139 127-26 7-113-102-107 102zM491 877l157-145 161 145-29 8-132-117-127 117zM866 890l135-123 140 123-27 8-113-99-109 99zM1211 886l151-141 163 141-29 8-135-117-122 117z"/>
+  </g>
+  <g fill="#e9f2e9" opacity=".95">
+    <circle cx="93" cy="720" r="5"/><circle cx="394" cy="675" r="4"/><circle cx="789" cy="728" r="5"/>
+    <circle cx="1160" cy="680" r="4"/><circle cx="1510" cy="740" r="5"/><circle cx="292" cy="576" r="4"/>
+    <circle cx="1330" cy="535" r="4"/><circle cx="705" cy="444" r="4"/><circle cx="103" cy="350" r="4"/>
+  </g>
+</svg>

@@ -1,0 +1,399 @@
+<?php
+
+namespace App\Service;
+
+use PDO;
+
+final class Database
+{
+    private PDO $pdo;
+
+    public function __construct()
+    {
+        $appEnv = $this->setting('APP_ENV') ?: 'dev';
+        $host = $this->setting('DATABASE_HOST') ?: ($appEnv === 'prod' ? '' : '127.0.0.1');
+        $port = $this->setting('DATABASE_PORT') ?: '3306';
+        $name = $this->setting('DATABASE_NAME') ?: ($appEnv === 'prod' ? '' : 'calendrier_avent');
+        $user = $this->setting('DATABASE_USER') ?: ($appEnv === 'prod' ? '' : 'root');
+        $password = $this->setting('DATABASE_PASSWORD');
+        if ($host === '' || $name === '' || $user === '') {
+            throw new \RuntimeException('Configurez DATABASE_HOST, DATABASE_NAME et DATABASE_USER dans les variables d’environnement.');
+        }
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
+            throw new \RuntimeException('DATABASE_NAME ne peut contenir que des lettres, chiffres et tirets bas.');
+        }
+
+        $createDatabase = $this->booleanSetting('DATABASE_AUTO_CREATE', $appEnv !== 'prod');
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_TIMEOUT => 5,
+        ];
+        if ($createDatabase) {
+            $server = new PDO("mysql:host=$host;port=$port;charset=utf8mb4", $user, $password, $options);
+            $server->exec("CREATE DATABASE IF NOT EXISTS `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        }
+
+        $this->pdo = new PDO("mysql:host=$host;port=$port;dbname=$name;charset=utf8mb4", $user, $password, $options + [PDO::ATTR_EMULATE_PREPARES => false]);
+
+        if ($this->booleanSetting('DATABASE_AUTO_MIGRATE', $appEnv !== 'prod')) {
+            $this->migrate();
+        }
+    }
+
+    /** Idempotent schema migrations. In production, run only from the deploy command. */
+    public function migrate(): void
+    {
+        $schema = [
+            "CREATE TABLE IF NOT EXISTS users (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                first_name VARCHAR(120) NOT NULL,
+                last_name VARCHAR(120) NOT NULL,
+                email VARCHAR(254) NOT NULL UNIQUE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS calendars (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                token CHAR(48) CHARACTER SET ascii NOT NULL UNIQUE,
+                recipient_first_name VARCHAR(120) NOT NULL DEFAULT '',
+                recipient_last_name VARCHAR(120) NOT NULL DEFAULT '',
+                recipient_email VARCHAR(254) NOT NULL DEFAULT '',
+                daily_reminder TINYINT(1) NOT NULL DEFAULT 0,
+                include_day25 TINYINT(1) NOT NULL DEFAULT 0,
+                plan ENUM('leger','standard','pro') NOT NULL DEFAULT 'leger',
+                INDEX idx_calendars_user (user_id),
+                CONSTRAINT fk_calendars_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS days (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                calendar_id INT UNSIGNED NOT NULL,
+                day_number TINYINT UNSIGNED NOT NULL,
+                message TEXT NOT NULL,
+                image_path VARCHAR(255) NOT NULL DEFAULT '',
+                UNIQUE KEY uniq_calendar_day (calendar_id, day_number),
+                CONSTRAINT fk_days_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS opened_days (
+                calendar_id INT UNSIGNED NOT NULL,
+                day_number TINYINT UNSIGNED NOT NULL,
+                opened_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (calendar_id, day_number),
+                CONSTRAINT fk_opened_days_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS login_codes (
+                email VARCHAR(254) NOT NULL PRIMARY KEY,
+                code_hash VARCHAR(255) NOT NULL,
+                expires_at BIGINT NOT NULL,
+                first_name VARCHAR(120) NOT NULL DEFAULT '',
+                last_name VARCHAR(120) NOT NULL DEFAULT ''
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                email VARCHAR(254) NOT NULL UNIQUE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS seller_profiles (
+                id TINYINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                legal_name VARCHAR(190) NOT NULL DEFAULT '',
+                trade_name VARCHAR(190) NULL,
+                legal_form VARCHAR(100) NULL,
+                siren CHAR(9) NULL,
+                siret CHAR(14) NULL,
+                vat_number VARCHAR(32) NULL,
+                vat_regime VARCHAR(40) NOT NULL DEFAULT 'unconfigured',
+                vat_exemption_mention VARCHAR(255) NULL,
+                address_line1 VARCHAR(255) NULL,
+                address_line2 VARCHAR(255) NULL,
+                postal_code VARCHAR(32) NULL,
+                city VARCHAR(120) NULL,
+                region VARCHAR(120) NULL,
+                country_code CHAR(2) NOT NULL DEFAULT 'FR',
+                contact_email VARCHAR(254) NULL,
+                invoice_prefix VARCHAR(20) NOT NULL DEFAULT 'FA',
+                next_invoice_number BIGINT UNSIGNED NOT NULL DEFAULT 1,
+                payment_terms_days SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS orders (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                order_reference CHAR(24) CHARACTER SET ascii NOT NULL UNIQUE,
+                user_id INT UNSIGNED NOT NULL,
+                status VARCHAR(32) NOT NULL DEFAULT 'demo_fulfilled',
+                payment_status VARCHAR(32) NOT NULL DEFAULT 'not_started',
+                currency CHAR(3) NOT NULL DEFAULT 'EUR',
+                subtotal_cents BIGINT UNSIGNED NULL,
+                tax_cents BIGINT UNSIGNED NULL,
+                total_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                tax_calculation_status VARCHAR(32) NOT NULL DEFAULT 'unconfigured',
+                buyer_type VARCHAR(20) NOT NULL DEFAULT 'individual',
+                buyer_first_name VARCHAR(120) NOT NULL,
+                buyer_last_name VARCHAR(120) NOT NULL,
+                buyer_email VARCHAR(254) NOT NULL,
+                buyer_phone VARCHAR(40) NULL,
+                buyer_company_name VARCHAR(190) NULL,
+                buyer_siren CHAR(9) NULL,
+                buyer_vat_number VARCHAR(32) NULL,
+                buyer_address_line1 VARCHAR(255) NULL,
+                buyer_address_line2 VARCHAR(255) NULL,
+                buyer_postal_code VARCHAR(32) NULL,
+                buyer_city VARCHAR(120) NULL,
+                buyer_region VARCHAR(120) NULL,
+                buyer_country_code CHAR(2) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_orders_user_created (user_id, created_at),
+                CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS order_items (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                order_id BIGINT UNSIGNED NOT NULL,
+                item_type VARCHAR(32) NOT NULL DEFAULT 'calendar',
+                product_code VARCHAR(40) NOT NULL,
+                description VARCHAR(255) NOT NULL,
+                quantity SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+                currency CHAR(3) NOT NULL DEFAULT 'EUR',
+                unit_price_cents BIGINT UNSIGNED NOT NULL,
+                subtotal_cents BIGINT UNSIGNED NULL,
+                total_cents BIGINT UNSIGNED NOT NULL,
+                tax_rate_basis_points SMALLINT UNSIGNED NULL,
+                tax_cents BIGINT UNSIGNED NULL,
+                recipient_first_name VARCHAR(120) NOT NULL DEFAULT '',
+                recipient_last_name VARCHAR(120) NOT NULL DEFAULT '',
+                recipient_email VARCHAR(254) NOT NULL DEFAULT '',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_order_items_order (order_id),
+                CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payments (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                order_id BIGINT UNSIGNED NOT NULL,
+                provider VARCHAR(40) NOT NULL,
+                provider_payment_id VARCHAR(190) NULL,
+                provider_checkout_id VARCHAR(190) NULL,
+                provider_customer_id VARCHAR(190) NULL,
+                idempotency_key CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+                status VARCHAR(32) NOT NULL DEFAULT 'created',
+                amount_cents BIGINT UNSIGNED NOT NULL,
+                currency CHAR(3) NOT NULL DEFAULT 'EUR',
+                payment_method_type VARCHAR(40) NULL,
+                failure_code VARCHAR(100) NULL,
+                failure_message VARCHAR(500) NULL,
+                refunded_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                paid_at DATETIME NULL,
+                INDEX idx_payments_order (order_id),
+                UNIQUE KEY uniq_payment_provider_id (provider, provider_payment_id),
+                CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_events (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                payment_id BIGINT UNSIGNED NULL,
+                provider VARCHAR(40) NOT NULL,
+                provider_event_id VARCHAR(190) NOT NULL,
+                event_type VARCHAR(120) NOT NULL,
+                processing_status VARCHAR(32) NOT NULL DEFAULT 'received',
+                error_message VARCHAR(500) NULL,
+                received_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                processed_at DATETIME NULL,
+                UNIQUE KEY uniq_provider_event (provider, provider_event_id),
+                INDEX idx_payment_events_payment (payment_id),
+                CONSTRAINT fk_payment_events_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS invoices (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                order_id BIGINT UNSIGNED NOT NULL,
+                original_invoice_id BIGINT UNSIGNED NULL,
+                document_type VARCHAR(20) NOT NULL DEFAULT 'invoice',
+                status VARCHAR(20) NOT NULL DEFAULT 'draft',
+                invoice_number VARCHAR(40) NULL UNIQUE,
+                currency CHAR(3) NOT NULL DEFAULT 'EUR',
+                subtotal_cents BIGINT UNSIGNED NULL,
+                tax_cents BIGINT UNSIGNED NULL,
+                total_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+                transaction_category VARCHAR(20) NULL,
+                seller_legal_name VARCHAR(190) NOT NULL DEFAULT '',
+                seller_trade_name VARCHAR(190) NULL,
+                seller_legal_form VARCHAR(100) NULL,
+                seller_siren CHAR(9) NULL,
+                seller_siret CHAR(14) NULL,
+                seller_vat_number VARCHAR(32) NULL,
+                seller_vat_regime VARCHAR(40) NULL,
+                seller_vat_mention VARCHAR(255) NULL,
+                seller_address_line1 VARCHAR(255) NULL,
+                seller_address_line2 VARCHAR(255) NULL,
+                seller_postal_code VARCHAR(32) NULL,
+                seller_city VARCHAR(120) NULL,
+                seller_region VARCHAR(120) NULL,
+                seller_country_code CHAR(2) NULL,
+                seller_email VARCHAR(254) NULL,
+                buyer_type VARCHAR(20) NOT NULL DEFAULT 'individual',
+                buyer_first_name VARCHAR(120) NOT NULL,
+                buyer_last_name VARCHAR(120) NOT NULL,
+                buyer_email VARCHAR(254) NOT NULL,
+                buyer_phone VARCHAR(40) NULL,
+                buyer_company_name VARCHAR(190) NULL,
+                buyer_siren CHAR(9) NULL,
+                buyer_vat_number VARCHAR(32) NULL,
+                buyer_address_line1 VARCHAR(255) NULL,
+                buyer_address_line2 VARCHAR(255) NULL,
+                buyer_postal_code VARCHAR(32) NULL,
+                buyer_city VARCHAR(120) NULL,
+                buyer_region VARCHAR(120) NULL,
+                buyer_country_code CHAR(2) NULL,
+                payment_terms_days SMALLINT UNSIGNED NULL,
+                issued_at DATETIME NULL,
+                due_date DATE NULL,
+                paid_at DATETIME NULL,
+                pdf_storage_key VARCHAR(500) NULL,
+                pdf_sha256 CHAR(64) NULL,
+                electronic_status VARCHAR(32) NOT NULL DEFAULT 'not_applicable_yet',
+                electronic_platform VARCHAR(100) NULL,
+                electronic_reference VARCHAR(190) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_invoices_order (order_id),
+                CONSTRAINT fk_invoices_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_invoices_original FOREIGN KEY (original_invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS invoice_lines (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                invoice_id BIGINT UNSIGNED NOT NULL,
+                product_code VARCHAR(40) NULL,
+                description VARCHAR(255) NOT NULL,
+                quantity SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+                unit_price_cents BIGINT UNSIGNED NOT NULL,
+                total_cents BIGINT UNSIGNED NOT NULL,
+                tax_rate_basis_points SMALLINT UNSIGNED NULL,
+                tax_cents BIGINT UNSIGNED NULL,
+                INDEX idx_invoice_lines_invoice (invoice_id),
+                CONSTRAINT fk_invoice_lines_invoice FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS invoice_deliveries (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                invoice_id BIGINT UNSIGNED NOT NULL,
+                recipient_email VARCHAR(254) NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'queued',
+                provider_message_id VARCHAR(190) NULL,
+                error_message VARCHAR(500) NULL,
+                attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                sent_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_invoice_deliveries_invoice (invoice_id),
+                CONSTRAINT fk_invoice_deliveries_invoice FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                version VARCHAR(100) NOT NULL PRIMARY KEY,
+                applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+
+        foreach ($schema as $statement) {
+            $this->pdo->exec($statement);
+        }
+
+        $this->pdo->exec("INSERT IGNORE INTO seller_profiles (id, legal_name) VALUES (1, '')");
+
+        $userColumns = [
+            'billing_type' => "ENUM('individual','business') NOT NULL DEFAULT 'individual'",
+            'billing_company_name' => 'VARCHAR(190) NULL',
+            'billing_siren' => 'CHAR(9) NULL',
+            'billing_vat_number' => 'VARCHAR(32) NULL',
+            'billing_address_line1' => 'VARCHAR(255) NULL',
+            'billing_address_line2' => 'VARCHAR(255) NULL',
+            'billing_postal_code' => 'VARCHAR(32) NULL',
+            'billing_city' => 'VARCHAR(120) NULL',
+            'billing_region' => 'VARCHAR(120) NULL',
+            'billing_country_code' => 'CHAR(2) NULL',
+            'billing_phone' => 'VARCHAR(40) NULL',
+        ];
+        foreach ($userColumns as $column => $definition) {
+            $this->ensureColumn('users', $column, $definition);
+        }
+
+        // Make the calendar-to-order-item relationship nullable for existing demo calendars.
+        $this->ensureColumn('calendars', 'order_item_id', 'BIGINT UNSIGNED NULL');
+        $this->ensureColumn('calendars', 'include_day25', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $hasOrderItemIndex = $this->pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendars' AND INDEX_NAME = 'idx_calendars_order_item'")->fetchColumn();
+        if (!(int) $hasOrderItemIndex) {
+            $this->pdo->exec('ALTER TABLE calendars ADD UNIQUE INDEX idx_calendars_order_item (order_item_id)');
+        }
+        $hasOrderItemForeignKey = $this->pdo->query("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendars' AND CONSTRAINT_NAME = 'fk_calendars_order_item'")->fetchColumn();
+        if (!(int) $hasOrderItemForeignKey) {
+            $this->pdo->exec('ALTER TABLE calendars ADD CONSTRAINT fk_calendars_order_item FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE SET NULL');
+        }
+
+        // Upgrade the original single-calendar schema without discarding user data.
+        $hasUserIndex = $this->pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendars' AND INDEX_NAME = 'idx_calendars_user'")->fetchColumn();
+        if (!(int) $hasUserIndex) {
+            $this->pdo->exec('ALTER TABLE calendars ADD INDEX idx_calendars_user (user_id)');
+        }
+        $uniqueUserIndexes = $this->pdo->query("SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendars' AND NON_UNIQUE = 0 AND COLUMN_NAME = 'user_id' AND INDEX_NAME <> 'PRIMARY'")->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($uniqueUserIndexes as $indexName) {
+            $this->pdo->exec('ALTER TABLE calendars DROP INDEX `'.str_replace('`', '``', $indexName).'`');
+        }
+
+        $this->pdo->exec("INSERT IGNORE INTO days (calendar_id, day_number, message, image_path) SELECT id, 25, '', '' FROM calendars");
+        $this->backfillUnpaidLegacyCalendars();
+        $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_11_orders_payments_invoices']);
+    }
+
+    public function pdo(): PDO
+    {
+        return $this->pdo;
+    }
+
+    private function ensureColumn(string $table, string $column, string $definition): void
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?');
+        $statement->execute([$table, $column]);
+        if (!(int) $statement->fetchColumn()) {
+            $this->pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+        }
+    }
+
+    private function backfillUnpaidLegacyCalendars(): void
+    {
+        $prices = ['leger' => 399, 'standard' => 499, 'pro' => 599];
+        $statement = $this->pdo->query("SELECT c.id, c.user_id, c.plan, c.recipient_first_name, c.recipient_last_name, c.recipient_email, u.first_name, u.last_name, u.email, u.billing_type, u.billing_phone, u.billing_company_name, u.billing_siren, u.billing_vat_number, u.billing_address_line1, u.billing_address_line2, u.billing_postal_code, u.billing_city, u.billing_region, u.billing_country_code FROM calendars c JOIN users u ON u.id = c.user_id WHERE c.order_item_id IS NULL ORDER BY c.id");
+        $calendars = $statement->fetchAll();
+
+        foreach ($calendars as $calendar) {
+            $plan = isset($prices[$calendar['plan']]) ? $calendar['plan'] : 'leger';
+            $price = $prices[$plan];
+            $this->pdo->beginTransaction();
+            try {
+                $this->pdo->prepare("INSERT INTO orders (order_reference, user_id, status, payment_status, currency, total_cents, tax_calculation_status, buyer_type, buyer_first_name, buyer_last_name, buyer_email, buyer_phone, buyer_company_name, buyer_siren, buyer_vat_number, buyer_address_line1, buyer_address_line2, buyer_postal_code, buyer_city, buyer_region, buyer_country_code) VALUES (?, ?, 'awaiting_payment', 'not_started', 'EUR', ?, 'unconfigured', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    ->execute([bin2hex(random_bytes(12)), $calendar['user_id'], $price, $calendar['billing_type'] ?: 'individual', $calendar['first_name'], $calendar['last_name'], $calendar['email'], $calendar['billing_phone'], $calendar['billing_company_name'], $calendar['billing_siren'], $calendar['billing_vat_number'], $calendar['billing_address_line1'], $calendar['billing_address_line2'], $calendar['billing_postal_code'], $calendar['billing_city'], $calendar['billing_region'], $calendar['billing_country_code']]);
+                $orderId = (int) $this->pdo->lastInsertId();
+                $this->pdo->prepare('INSERT INTO order_items (order_id, item_type, product_code, description, quantity, currency, unit_price_cents, total_cents, recipient_first_name, recipient_last_name, recipient_email) VALUES (?, \'calendar\', ?, ?, 1, \'EUR\', ?, ?, ?, ?, ?)')
+                    ->execute([$orderId, $plan, 'Calendrier de l’Avent '.ucfirst($plan), $price, $price, $calendar['recipient_first_name'], $calendar['recipient_last_name'], $calendar['recipient_email']]);
+                $orderItemId = (int) $this->pdo->lastInsertId();
+                $this->pdo->prepare('UPDATE calendars SET order_item_id = ? WHERE id = ? AND order_item_id IS NULL')->execute([$orderItemId, $calendar['id']]);
+                $this->pdo->commit();
+            } catch (\Throwable $exception) {
+                $this->pdo->rollBack();
+                throw $exception;
+            }
+        }
+    }
+
+    private function setting(string $name): string
+    {
+        $value = $_SERVER[$name] ?? $_ENV[$name] ?? getenv($name);
+
+        return is_string($value) ? trim($value) : '';
+    }
+
+    private function booleanSetting(string $name, bool $default): bool
+    {
+        $value = $this->setting($name);
+        if ($value === '') {
+            return $default;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOL);
+    }
+}

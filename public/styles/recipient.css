@@ -1,0 +1,92 @@
+.recipient-experience{
+  --forest:#123c32;
+  --night:#102b36;
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  width:100vw;
+  margin-inline:calc(50% - 50vw);
+  padding:clamp(3rem,6vw,5rem) max(1rem,calc((100vw - 900px)/2));
+  color:#fff8e8;
+  background:
+    url("../images/recipient-village.svg") center bottom / 100% 100% no-repeat,
+    radial-gradient(ellipse at 50% 0%,#28614b 0,transparent 52%),
+    linear-gradient(145deg,var(--forest),var(--night) 78%);
+}
+.recipient-experience::before{
+  position:absolute;
+  z-index:0;
+  inset:0;
+  content:"";
+  pointer-events:none;
+  opacity:.4;
+  background-image:
+    radial-gradient(circle,#fff8e8 1px,transparent 1.8px),
+    radial-gradient(circle,#d7e9df 1.2px,transparent 2px),
+    radial-gradient(circle,#fff8e8 .8px,transparent 1.6px);
+  background-size:83px 97px,137px 149px,211px 173px;
+  background-position:12px 24px,51px 68px,103px 11px;
+  animation:recipient-snow-fall 5s linear infinite;
+}
+@keyframes recipient-snow-fall{
+  from{background-position:12px -97px,51px -149px,103px -173px}
+  to{background-position:12px 0,51px 0,103px 0}
+}
+.recipient-experience .recipient-header,
+.recipient-experience .recipient-grid{position:relative;z-index:1}
+.recipient-experience .eyebrow{color:#f0cf82}
+.recipient-experience .recipient-header h1{color:#fff8e8;font-weight:750}
+.recipient-instructions{color:#e0e8de;font-size:1.1rem}
+.recipient-test-note{max-width:620px;margin:1rem auto 0;color:#f3d995;font-size:.92rem}
+.recipient-experience .recipient-grid{margin-top:2rem}
+.recipient-experience .recipient-door{
+  position:relative;
+  border:8px solid #a43e43;
+  border-radius:clamp(.65rem,1.8vw,1.1rem);
+  background:linear-gradient(145deg,#fff8e9,#eadbb9)!important;
+  box-shadow:0 .5rem 1.1rem #071b1c66,inset 0 0 0 2px #e78a77,inset 0 0 0 4px #85343b;
+  transition:transform .18s ease,box-shadow .18s ease,filter .18s ease;
+}
+.recipient-experience .recipient-door button{color:#9b6a29}
+.recipient-experience .recipient-door.door-locked:not(.door-empty){background:linear-gradient(145deg,#c8d2c7,#9eafa2)!important}
+.recipient-experience .recipient-door.door-locked:not(.door-empty) button{color:#526658}
+.recipient-experience .recipient-door:not(.door-open):not(.door-empty):hover{
+  transform:translateY(-5px) rotate(-1deg);
+  filter:brightness(1.04);
+  box-shadow:0 .85rem 1.5rem #071b1c80,inset 0 1px #fff;
+}
+.recipient-experience .recipient-door.door-open{
+  background:linear-gradient(145deg,#d5e0d2,#b8cbbb)!important;
+  box-shadow:inset 0 2px 6px #24493b38;
+}
+.recipient-experience .recipient-door.door-open button{color:#456453}
+.recipient-experience .recipient-door.door-empty{
+  background:#647a70!important;
+  box-shadow:none;
+}
+.recipient-experience .recipient-door.door-empty button{color:#d1d9ce}
+.recipient-experience .recipient-door.tile-star{
+  display:grid;
+  place-items:center;
+  color:#ffe29a;
+  border-color:#d1ad61;
+  background:linear-gradient(145deg,#a77b37,#735125)!important;
+  font-size:clamp(1.5rem,5vw,2.5rem);
+}
+.recipient-experience .surprise-modal{color:#30282a}
+.too-early-modal{border:0;border-radius:1rem;color:var(--ink);box-shadow:0 1rem 3rem #071b1c55}
+@media(max-width:575.98px){
+  .recipient-experience{padding-block:2.75rem}
+  .recipient-experience .recipient-grid{margin-top:1.5rem}
+  .recipient-experience .recipient-door{border-width:6px;border-radius:.55rem}
+}
+@media(prefers-reduced-motion:reduce){
+  .recipient-experience .recipient-door{transition:none}
+  .recipient-experience .recipient-door:hover{transform:none}
+  .recipient-experience::before{animation:none}
+}
+
+.recipient-experience .recipient-door.door-special{border-color:#a43e43;background:linear-gradient(145deg,#b94b50,#8f3039)!important;box-shadow:0 .6rem 1.3rem #071b1c77,inset 0 0 0 2px #e78a77,inset 0 0 0 4px #85343b}
+.recipient-experience .recipient-door.door-special button{color:#fff8e8}
+.recipient-experience .recipient-door.door-star-disabled{display:grid;place-items:center;color:#fff8e8;border-color:#a43e43;background:linear-gradient(145deg,#b94b50,#8f3039)!important;font-size:clamp(1.5rem,5vw,2.5rem);cursor:default}
+.gift-option-icon{font-size:2rem}
