@@ -1,17 +1,30 @@
+<?php if (!empty($newsletterNotice)): ?><div class="alert alert-success" role="status"><?= $e($newsletterNotice) ?></div><?php endif ?>
+<?php if (!empty($newsletterError)): ?><div class="alert alert-danger" role="alert"><?= $e($newsletterError) ?></div><?php endif ?>
 <section class="hero-card p-4 p-md-5">
   <div class="row align-items-center g-4">
     <div class="col-lg-7">
-      <p class="eyebrow">25 jours de petites attentions</p>
-      <h1 class="display-5 fw-bold mb-3">Offrez un mois de beaux souvenirs.</h1>
-      <p class="lead text-secondary mb-4">Créez un calendrier de l’Avent numérique avec un mot et une photo pour chaque jour, puis partagez votre lien privé avec la personne que vous aimez.</p>
-      <a class="btn btn-love btn-lg" href="<?= $e($url('/inscription')) ?>">Créer mon calendrier</a>
-      <a class="btn btn-outline-love btn-lg ms-sm-2 mt-2 mt-sm-0" href="<?= $e($url('/connexion')) ?>">J’ai déjà un compte</a>
+      <p class="eyebrow">Une surprise à découvrir chaque jour</p>
+      <h1 class="display-5 fw-bold mb-3">Transformez décembre en 25 petites attentions.</h1>
+      <p class="lead text-secondary mb-4">SuurpriCase vous permet de créer un calendrier de l’Avent numérique personnalisé. Écrivez un mot, ajoutez une photo dans les formules qui le permettent, puis partagez un lien privé avec la personne à qui vous l’offrez.</p>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-love btn-lg" href="<?= $e($url('/inscription')) ?>">Créer mon calendrier</a>
+        <a class="btn btn-outline-love btn-lg" href="<?= $e($url('/comment-ca-marche')) ?>">Découvrir le fonctionnement</a>
+      </div>
+      <p class="small text-secondary mt-3 mb-0">La création est disponible dès maintenant. Le paiement en ligne arrivera plus tard ; aucun débit n’est effectué.</p>
     </div>
-    <div class="col-lg-5"><div class="intro-grid" aria-label="Aperçu d’un calendrier de l’Avent"><?php for($i=1;$i<=25;$i++): ?><div class="intro-tile <?= $i === 25 ? 'tile-star' : 'tile-'.(($i%5)+1) ?>"><?= $i ?></div><?php endfor ?></div></div>
+    <div class="col-lg-5"><div class="intro-grid" aria-label="Aperçu d’un calendrier de l’Avent"><?php for($i=1;$i<=25;$i++): ?><div class="intro-tile <?= $i === 25 ? 'tile-star' : 'tile-'.(($i%5)+1) ?>"><?= $i === 25 ? '★' : $i ?></div><?php endfor ?></div></div>
   </div>
 </section>
-<section class="row g-4 mt-4">
-  <div class="col-md-4"><article class="info-card"><h2>Écrivez</h2><p>Ajoutez une phrase personnelle à chacune des 25 cases.</p></article></div>
-  <div class="col-md-4"><article class="info-card"><h2>Illustrez</h2><p>Glissez une photo pour accompagner vos mots.</p></article></div>
-  <div class="col-md-4"><article class="info-card"><h2>Partagez</h2><p>Envoyez un lien unique et laissez la magie opérer, jour après jour.</p></article></div>
+
+<section class="mt-5" aria-labelledby="concept-title">
+  <div class="text-center mx-auto mb-4" style="max-width:720px"><p class="eyebrow">Le concept</p><h2 class="h2" id="concept-title">Un cadeau personnel, préparé à votre rythme</h2><p class="text-secondary">Au lieu d’un cadeau à ouvrir d’un seul coup, votre proche découvre une attention à la fois. Vous préparez les cases, et le calendrier les dévoile au fil du mois de décembre.</p></div>
+  <div class="row g-3">
+    <div class="col-md-4"><article class="info-card h-100"><p class="eyebrow">01 · Composez</p><h2>Choisissez votre formule</h2><p>Définissez le nombre de calendriers, sélectionnez les options et indiquez les coordonnées de chaque destinataire.</p></article></div>
+    <div class="col-md-4"><article class="info-card h-100"><p class="eyebrow">02 · Personnalisez</p><h2>Remplissez les cases</h2><p>Ajoutez vos messages et, selon la formule choisie, vos photos. Le cadeau du 25 décembre reste facultatif.</p></article></div>
+    <div class="col-md-4"><article class="info-card h-100"><p class="eyebrow">03 · Offrez</p><h2>Partagez le lien privé</h2><p>Envoyez le lien unique à votre proche. Il pourra ouvrir les cases remplies au bon moment, depuis son téléphone ou son ordinateur.</p></article></div>
+  </div>
+</section>
+
+<section class="hero-card p-4 p-md-5 mt-5">
+  <div class="row align-items-center g-4"><div class="col-lg-8"><p class="eyebrow">Pour commencer</p><h2 class="h3">Créez votre premier calendrier</h2><p class="text-secondary mb-0">Inscrivez-vous avec votre adresse e-mail, choisissez une formule et retrouvez ensuite vos créations dans « Mes calendriers ».</p></div><div class="col-lg-4 text-lg-end"><a class="btn btn-love btn-lg" href="<?= $e($url('/offres')) ?>">Voir les formules</a></div></div>
 </section>
