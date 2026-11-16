@@ -8,4 +8,6 @@
 /var/
 /public/uploads/
 /vendor/
+/migrations/
+/migration/
 ###< symfony/framework-bundle ###
