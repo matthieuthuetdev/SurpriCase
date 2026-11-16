@@ -14,26 +14,34 @@
 <body>
 <nav class="navbar navbar-expand-lg navbar-dark site-nav">
   <div class="container">
-    <a class="navbar-brand fw-semibold" href="<?= $e($url('/')) ?>">SuurpriCase</a>
+    <a class="navbar-brand" href="<?= $e($url('/')) ?>" aria-label="SuurpriCase — accueil"><img class="site-logo" src="<?= $e($url('/images/logo.png')) ?>" alt="SuurpriCase"></a>
     <button class="navbar-toggler text-white" type="button" data-bs-toggle="collapse" data-bs-target="#mainMenu" aria-controls="mainMenu" aria-expanded="false" aria-label="Ouvrir le menu">Menu</button>
     <div class="collapse navbar-collapse" id="mainMenu">
       <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
         <li class="nav-item"><a class="nav-link" href="<?= $e($url('/')) ?>">Accueil</a></li>
         <?php if ($loggedIn): ?>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/tableau-de-bord')) ?>">Mes calendriers</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= $e($url('/mon-compte')) ?>">Mon compte</a></li>
+          <?php if ($layoutIsNewsletterAdmin): ?><li class="nav-item"><a class="nav-link" href="<?= $e($url('/administration/newsletter')) ?>">Administration</a></li><?php endif ?>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/offres')) ?>">Acheter un calendrier</a></li>
-          <li class="nav-item"><form action="<?= $e($url('/deconnexion')) ?>" method="post" class="d-inline"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="nav-link btn btn-link border-0">Se déconnecter</button></form></li>
+          <li class="nav-item"><form action="<?= $e($url('/deconnexion')) ?>" method="post" class="d-inline"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="nav-link btn btn-link border-0" type="submit">Se déconnecter</button></form></li>
         <?php else: ?>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/inscription')) ?>">S’inscrire</a></li>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/connexion')) ?>">Se connecter</a></li>
-          <li class="nav-item"><a class="nav-link" href="<?= $e($url('/newsletter')) ?>">Newsletter</a></li>
-        <?php endif; ?>
+        <?php endif ?>
       </ul>
     </div>
   </div>
 </nav>
 <main class="container py-5"><?= $body ?></main>
-<footer class="border-top py-4 mt-5"><div class="container small text-secondary">Un calendrier à partager, une attention chaque jour.</div></footer>
+<footer class="border-top py-4 mt-5"><div class="container"><div class="row g-4 align-items-end"><div class="col-lg-4"><p class="eyebrow mb-1">SuurpriCase</p><p class="small text-secondary mb-0">Un calendrier à partager, une attention chaque jour.</p></div><div class="col-lg-3"><h2 class="h6">Besoin d’aide&nbsp;?</h2><a href="<?= $e($url('/comment-ca-marche')) ?>">Comment ça marche&nbsp;?</a></div><div class="col-lg-5"><h2 class="h6">Recevoir les nouvelles de SuurpriCase</h2>
+<?php if ($loggedIn && $layoutNewsletterSubscribed): ?>
+  <span class="small text-secondary">Vous êtes inscrit(e) avec <?= $e($layoutEmail) ?> · <a class="link-secondary" href="<?= $e($url('/mon-compte#newsletter')) ?>">Gérer mes préférences</a></span>
+<?php elseif ($loggedIn): ?>
+  <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><input type="hidden" name="email" value="<?= $e($layoutEmail) ?>"><button class="btn btn-sm btn-love" type="submit">M’inscrire à la newsletter</button></form>
+<?php else: ?>
+  <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><label class="visually-hidden" for="footer-newsletter-email">Adresse e-mail</label><input class="form-control form-control-sm" style="max-width:280px" id="footer-newsletter-email" type="email" name="email" placeholder="Votre adresse e-mail" required><button class="btn btn-sm btn-love" type="submit">M’inscrire</button></form>
+<?php endif ?></div></div></div></footer>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="<?= $e($url('/scripts/app.js')) ?>" defer></script>
 </body>
