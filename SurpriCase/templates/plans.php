@@ -7,7 +7,7 @@
       <div class="col-md-4"><article class="plan-card <?= $key === 'standard' ? 'plan-recommended' : '' ?> h-100">
         <?php if ($key === 'standard'): ?><span class="recommended-label">Recommandé</span><?php endif ?>
         <h2 class="h4"><?= $e($plan['name']) ?></h2><p class="price-tag"><?= number_format($plan['price'], 2, ',', ' ') ?> € <span>par calendrier</span></p>
-        <ul class="list-unstyled plan-features"><li><span>Oui</span> Texte dans les cases</li><li><span><?= $plan['image'] ? 'Oui' : 'Non' ?></span> Image dans les cases</li><li><span><?= $plan['ai'] ? 'Oui' : 'Non' ?></span> Correction du texte par IA</li></ul>
+        <ul class="list-unstyled plan-features"><li><span>Oui</span> Texte dans les cases</li><li><span><?= $plan['image'] ? 'Oui' : 'Non' ?></span> Image dans les cases</li><?php if ($plan['ai']): ?><li><span>Oui</span> Correction du texte par IA</li><?php endif ?></ul>
         <div class="quantity-picker"><span class="form-label mb-0">Quantité</span><div class="input-group"><button class="btn btn-outline-love" type="button" data-quantity-change="-1" data-plan="<?= $e($key) ?>" aria-label="Retirer un calendrier <?= $e($plan['name']) ?>">−</button><input class="form-control text-center" type="number" min="0" max="20" step="1" name="quantities[<?= $e($key) ?>]" value="<?= (int) ($quantities[$key] ?? 0) ?>" data-quantity="<?= $e($key) ?>" data-price="<?= $e($plan['price']) ?>" readonly aria-label="Quantité <?= $e($plan['name']) ?>"><button class="btn btn-outline-love" type="button" data-quantity-change="1" data-plan="<?= $e($key) ?>" aria-label="Ajouter un calendrier <?= $e($plan['name']) ?>">+</button></div></div>
       </article></div>
     <?php endforeach ?>
