@@ -1,4 +1,4 @@
-# Mon calendrier de l’Avent
+# SuurpriCase
 
 Application Symfony 7.4 pour créer et partager un calendrier de l’Avent de 25 cases.
 
@@ -11,7 +11,7 @@ composer install
 symfony server:start
 ```
 
-Démarre Apache et MySQL dans le panneau XAMPP. La base `calendrier_avent` et ses tables sont créées automatiquement à la première requête avec les paramètres locaux de `.env.local` (`root`, mot de passe vide par défaut). Un compte commence avec zéro calendrier. Les formules coûtent 3,99 € (Léger), 4,99 € (Standard) et 6,99 € (Pro). La commande de démonstration crée immédiatement les calendriers après la saisie des coordonnées, sans paiement. Les photos sont enregistrées sous `public/uploads/` et les données locales sont ignorées par Git.
+Démarre Apache et MySQL dans le panneau XAMPP. La base `calendrier_avent` et ses tables sont créées automatiquement à la première requête avec les paramètres locaux de `.env.local` (`root`, mot de passe vide par défaut). Un compte commence avec zéro calendrier. Les formules coûtent 3,99 € (Léger), 4,99 € (Standard) et 5,99 € (Pro). La commande de démonstration crée immédiatement les calendriers après la saisie des coordonnées, sans paiement. Les photos sont enregistrées sous `public/uploads/` et les données locales sont ignorées par Git.
 
 Les e-mails sont envoyés directement par PHPMailer via SMTP pendant la requête HTTP ou la commande Console. Aucun worker ni Symfony Mailer n’est utilisé. Pour Gmail, `MAILER_DSN` utilise `smtp.gmail.com`, le port `587` et TLS. Renseigne `MAILER_USER` avec l’adresse Gmail et `MAILER_PASSWORD` avec un mot de passe d’application Google. Google exige la validation en deux étapes pour en créer un. Le fichier sendmail livré avec XAMPP utilise des valeurs d’exemple et ne suffit pas à envoyer des e-mails.
 
