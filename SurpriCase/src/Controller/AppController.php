@@ -19,7 +19,7 @@ final class AppController
     private const PLANS = [
         'leger' => ['name' => 'Léger', 'price' => 3.99, 'price_cents' => 399, 'text' => true, 'image' => false, 'ai' => false],
         'standard' => ['name' => 'Standard', 'price' => 4.99, 'price_cents' => 499, 'text' => true, 'image' => true, 'ai' => false],
-        'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
+        'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => false],
     ];
 
     public function __construct(Database $database, private Mailer $mailer, private string $projectDir)
@@ -33,6 +33,12 @@ final class AppController
         return $this->page($request, 'home');
     }
 
+    #[Route('/comment-ca-marche', name: 'how_it_works', methods: ['GET'])]
+    public function howItWorks(Request $request): Response
+    {
+        return $this->page($request, 'how_it_works', ['title' => 'Comment ça marche ?']);
+    }
+
     #[Route('/inscription', name: 'register', methods: ['GET', 'POST'])]
     public function register(Request $request): Response
     {
@@ -44,15 +50,15 @@ final class AppController
         $email = mb_strtolower(trim((string) $request->request->get('email')));
         $first = trim((string) $request->request->get('first_name'));
         $last = trim((string) $request->request->get('last_name'));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $first === '' || $last === '') {
-            return $this->page($request, 'auth', ['mode' => 'register', 'error' => 'Indiquez votre prénom, votre nom et une adresse e-mail valide.']);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254 || $first === '' || $last === '' || mb_strlen($first) > 120 || mb_strlen($last) > 120) {
+            return $this->page($request, 'auth', ['mode' => 'register', 'error' => 'Indiquez un prénom et un nom de 120 caractères maximum, ainsi qu’une adresse e-mail valide.']);
         }
         if ($this->findUser($email)) {
             return $this->page($request, 'auth', ['mode' => 'login', 'error' => 'Un compte existe déjà avec cette adresse. Connectez-vous.']);
         }
 
         try {
-            $this->issueCode($email, $first, $last);
+            $this->issueCode($email, $first, $last, $request->request->getBoolean('newsletter_opt_in'), $request->getClientIp() ?? '');
         } catch (MailerException $exception) {
             return $this->page($request, 'auth', ['mode' => 'register', 'email' => $email, 'error' => $exception->getMessage()]);
         }
@@ -74,7 +80,16 @@ final class AppController
             $statement = $this->pdo->prepare('SELECT * FROM login_codes WHERE email = ?');
             $statement->execute([$email]);
             $pending = $statement->fetch();
-            if (!$pending || (int) $pending['expires_at'] < time() || !password_verify($code, $pending['code_hash'])) {
+            if (!$pending || (int) $pending['expires_at'] < time()) {
+                return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'sent' => true, 'error' => 'Code invalide ou expiré. Demandez-en un nouveau.']);
+            }
+            if (!preg_match('/^\d{6}$/', $code) || !password_verify($code, $pending['code_hash'])) {
+                $this->pdo->prepare('UPDATE login_codes SET failed_attempts = failed_attempts + 1 WHERE email = ? AND failed_attempts < 5')->execute([$email]);
+                $attempts = $this->pdo->prepare('SELECT failed_attempts FROM login_codes WHERE email = ?');
+                $attempts->execute([$email]);
+                if ((int) $attempts->fetchColumn() >= 5) {
+                    $this->pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$email]);
+                }
                 return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'sent' => true, 'error' => 'Code invalide ou expiré. Demandez-en un nouveau.']);
             }
 
@@ -82,6 +97,11 @@ final class AppController
             if (!$user) {
                 $this->pdo->prepare('INSERT INTO users (first_name, last_name, email) VALUES (?, ?, ?)')->execute([$pending['first_name'], $pending['last_name'], $email]);
                 $user = ['id' => (int) $this->pdo->lastInsertId()];
+            }
+
+            $this->pdo->prepare('UPDATE newsletter_subscribers SET user_id = ? WHERE email = ?')->execute([$user['id'], $email]);
+            if (!empty($pending['newsletter_opt_in'])) {
+                $this->subscribeNewsletter($email, (int) $user['id'], 'registration');
             }
 
             $this->pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$email]);
@@ -93,7 +113,7 @@ final class AppController
 
         if (filter_var($email, FILTER_VALIDATE_EMAIL) && $this->findUser($email)) {
             try {
-                $this->issueCode($email);
+                $this->issueCode($email, '', '', false, $request->getClientIp() ?? '');
             } catch (MailerException $exception) {
                 return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'error' => $exception->getMessage()]);
             }
@@ -132,6 +152,157 @@ final class AppController
         $unpaidOrders = $statement->fetchAll();
 
         return $this->page($request, 'dashboard', ['user' => $user, 'calendars' => $calendars, 'unpaidOrders' => $unpaidOrders]);
+    }
+
+    #[Route('/mon-compte', name: 'account', methods: ['GET'])]
+    public function account(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+
+        $statement = $this->pdo->prepare("SELECT o.*, (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count FROM orders o WHERE o.user_id = ? AND o.status NOT IN ('cancelled', 'refunded') ORDER BY o.created_at DESC");
+        $statement->execute([$user['id']]);
+        $orders = $statement->fetchAll();
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM calendars WHERE user_id = ?');
+        $statement->execute([$user['id']]);
+        $calendarCount = (int) $statement->fetchColumn();
+        $statement = $this->pdo->prepare('SELECT is_active FROM newsletter_subscribers WHERE email = ?');
+        $statement->execute([$user['email']]);
+        $newsletterSubscribed = (bool) $statement->fetchColumn();
+
+        return $this->page($request, 'account', [
+            'user' => $user,
+            'orders' => $orders,
+            'calendarCount' => $calendarCount,
+            'newsletterSubscribed' => $newsletterSubscribed,
+            'isNewsletterAdmin' => $this->isNewsletterAdmin($user),
+        ]);
+    }
+
+    #[Route('/mon-compte/newsletter', name: 'account_newsletter', methods: ['POST'])]
+    public function accountNewsletter(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+
+        if ($request->request->getBoolean('subscribe')) {
+            $this->subscribeNewsletter((string) $user['email'], (int) $user['id'], 'account');
+            return $this->redirect('/mon-compte?newsletter=subscribe', $request);
+        }
+
+        $this->pdo->prepare('UPDATE newsletter_subscribers SET is_active = 0, unsubscribed_at = CURRENT_TIMESTAMP WHERE email = ? AND user_id = ?')
+            ->execute([$user['email'], $user['id']]);
+
+        return $this->redirect('/mon-compte?newsletter=unsubscribe', $request);
+    }
+
+    #[Route('/administration/newsletter', name: 'newsletter_admin', methods: ['GET', 'POST'])]
+    public function newsletterAdmin(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $notice = null;
+        $error = null;
+        $draftSubject = '';
+        $draftMessage = '';
+        if ($request->query->get('result') === 'draft') $notice = 'Brouillon enregistré dans la base de données.';
+        if ($request->query->get('result') === 'empty') $notice = 'Newsletter enregistrée. Aucun abonné actif ne la recevra pour le moment.';
+        if ($request->query->has('sent')) $notice = sprintf('Envoi terminé : %d courriel(s) envoyé(s), %d échec(s).', (int) $request->query->get('sent'), (int) $request->query->get('failed', 0));
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $subject = trim((string) $request->request->get('subject'));
+            $message = trim((string) $request->request->get('message'));
+            $draftSubject = $subject;
+            $draftMessage = $message;
+            $action = (string) $request->request->get('action', 'draft');
+            if ($subject === '' || mb_strlen($subject) > 200 || $message === '') {
+                $error = 'Saisissez un objet (200 caractères maximum) et le contenu de la newsletter.';
+            } elseif (!in_array($action, ['draft', 'send'], true)) {
+                $error = 'Action inconnue.';
+            } else {
+                $recipients = $action === 'send'
+                    ? $this->pdo->query('SELECT email, unsubscribe_token FROM newsletter_subscribers WHERE is_active = 1 ORDER BY id')->fetchAll()
+                    : [];
+                $status = $action === 'send' ? ($recipients ? 'sending' : 'sent') : 'draft';
+                $campaignId = 0;
+                if ($action === 'send') {
+                    $draftLookup = $this->pdo->prepare("SELECT id FROM newsletter_campaigns WHERE status = 'draft' AND subject = ? AND body = ? ORDER BY id DESC LIMIT 1");
+                    $draftLookup->execute([$subject, $message]);
+                    $campaignId = (int) ($draftLookup->fetchColumn() ?: 0);
+                }
+                if ($campaignId > 0) {
+                    $this->pdo->prepare('UPDATE newsletter_campaigns SET status = ?, recipient_count = ?, created_by = ?, sent_at = ? WHERE id = ?')
+                        ->execute([$status, count($recipients), $user['id'], $action === 'send' && !$recipients ? date('Y-m-d H:i:s') : null, $campaignId]);
+                } else {
+                    $this->pdo->prepare('INSERT INTO newsletter_campaigns (subject, body, status, recipient_count, created_by, sent_at) VALUES (?, ?, ?, ?, ?, ?)')
+                        ->execute([$subject, $message, $status, count($recipients), $user['id'], $action === 'send' && !$recipients ? date('Y-m-d H:i:s') : null]);
+                    $campaignId = (int) $this->pdo->lastInsertId();
+                }
+
+                if ($action === 'draft') {
+                    return $this->redirect('/administration/newsletter?result=draft', $request);
+                    $notice = 'Brouillon enregistré. Il est conservé dans l’historique des newsletters.';
+                } elseif (!$recipients) {
+                    return $this->redirect('/administration/newsletter?result=empty', $request);
+                    $notice = 'Newsletter enregistrée. Aucun abonné actif ne la recevra pour le moment.';
+                } else {
+                    $sentCount = 0;
+                    $failedCount = 0;
+                    $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                    $insertDelivery = $this->pdo->prepare('INSERT INTO newsletter_campaign_deliveries (campaign_id, recipient_email, status) VALUES (?, ?, \'queued\')');
+                    $updateDelivery = $this->pdo->prepare('UPDATE newsletter_campaign_deliveries SET status = ?, error_message = ?, sent_at = ? WHERE campaign_id = ? AND recipient_email = ?');
+                    foreach ($recipients as $recipient) {
+                        $insertDelivery->execute([$campaignId, $recipient['email']]);
+                        $unsubscribeUrl = $baseUrl.'/newsletter/desabonnement/'.$recipient['unsubscribe_token'];
+                        try {
+                            $this->mailer->sendNewsletter($recipient['email'], $subject, $message, $unsubscribeUrl);
+                            ++$sentCount;
+                            $updateDelivery->execute(['sent', null, date('Y-m-d H:i:s'), $campaignId, $recipient['email']]);
+                        } catch (MailerException $exception) {
+                            ++$failedCount;
+                            $updateDelivery->execute(['failed', mb_substr($exception->getMessage(), 0, 500), null, $campaignId, $recipient['email']]);
+                        }
+                    }
+                    $finalStatus = $failedCount === 0 ? 'sent' : ($sentCount === 0 ? 'failed' : 'partial');
+                    $this->pdo->prepare('UPDATE newsletter_campaigns SET status = ?, sent_count = ?, failed_count = ?, sent_at = CURRENT_TIMESTAMP WHERE id = ?')
+                        ->execute([$finalStatus, $sentCount, $failedCount, $campaignId]);
+                    return $this->redirect('/administration/newsletter?sent='.$sentCount.'&failed='.$failedCount, $request);
+                    $notice = sprintf('Envoi terminé : %d courriel(s) envoyé(s), %d échec(s).', $sentCount, $failedCount);
+                }
+            }
+        }
+
+        $stats = [
+            'calendar_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM calendars')->fetchColumn(),
+            'paid_calendar_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid'")->fetchColumn(),
+            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status = 'paid'")->fetchColumn(),
+            'pending_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status <> 'paid' AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
+            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(total_cents),0) FROM orders WHERE payment_status = 'paid'")->fetchColumn(),
+            'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
+        ];
+        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $campaigns = $this->pdo->query('SELECT id, subject, status, recipient_count, sent_count, failed_count, created_at, sent_at FROM newsletter_campaigns ORDER BY id DESC LIMIT 30')->fetchAll();
+        if (!$request->isMethod('POST') && $draftSubject === '') {
+            $latestDraft = $this->pdo->query("SELECT subject, body FROM newsletter_campaigns WHERE status = 'draft' ORDER BY id DESC LIMIT 1")->fetch();
+            if ($latestDraft) {
+                $draftSubject = $latestDraft['subject'];
+                $draftMessage = $latestDraft['body'];
+            }
+        }
+
+        return $this->page($request, 'newsletter_admin', [
+            'user' => $user,
+            'notice' => $notice,
+            'error' => $error,
+            'stats' => $stats,
+            'planStats' => $planStats,
+            'campaigns' => $campaigns,
+            'draftSubject' => $draftSubject,
+            'draftMessage' => $draftMessage,
+        ]);
     }
 
     #[Route('/commandes/{orderId}/paiement', name: 'order_payment', requirements: ['orderId' => '\\d+'], methods: ['GET'])]
@@ -199,6 +370,10 @@ final class AppController
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
             $message = trim((string) $request->request->get('message'));
+            if (mb_strlen($message) > 1500) {
+                $entry['message'] = $message;
+                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
+            }
             $path = $entry['image_path'];
             /** @var UploadedFile|null $image */
             $image = $request->files->get('image');
@@ -438,7 +613,7 @@ final class AppController
             $first = trim((string) ($recipient['first_name'] ?? ''));
             $last = trim((string) ($recipient['last_name'] ?? ''));
             $email = mb_strtolower(trim((string) ($recipient['email'] ?? '')));
-            if ($first === '' || $last === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if ($first === '' || $last === '' || mb_strlen($first) > 120 || mb_strlen($last) > 120 || mb_strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $errors[$index] = true;
             }
             $items[$index]['recipient_first_name'] = $first;
@@ -496,28 +671,97 @@ final class AppController
     #[Route('/newsletter', name: 'newsletter', methods: ['GET', 'POST'])]
     public function newsletter(Request $request): Response
     {
-        if (!$request->isMethod('POST')) {
-            return $this->page($request, 'newsletter');
-        }
+        if (!$request->isMethod('POST')) return $this->redirect('/', $request);
         $this->checkCsrf($request);
-        $email = mb_strtolower(trim((string) $request->request->get('email')));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            return $this->page($request, 'newsletter', ['error' => 'Saisissez une adresse e-mail valide.']);
+        $userId = $request->getSession()->get('user_id');
+        if ($userId) {
+            $statement = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+            $statement->execute([$userId]);
+            $email = (string) $statement->fetchColumn();
+        } else {
+            $email = mb_strtolower(trim((string) $request->request->get('email')));
         }
-        $this->pdo->prepare('INSERT IGNORE INTO newsletter_subscribers (email) VALUES (?)')->execute([$email]);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->page($request, 'home', ['newsletterError' => 'Saisissez une adresse e-mail valide.']);
+        }
+        $statement = $this->pdo->prepare('SELECT is_active FROM newsletter_subscribers WHERE email = ?');
+        $statement->execute([$email]);
+        if ($statement->fetchColumn()) {
+            return $this->page($request, 'home', ['newsletterNotice' => 'Cette adresse est déjà inscrite à la newsletter.']);
+        }
+        $this->subscribeNewsletter($email, $userId ? (int) $userId : null, 'footer');
 
-        return $this->page($request, 'newsletter', ['notice' => 'Merci, votre adresse est inscrite à la newsletter.']);
+        return $this->page($request, 'home', ['newsletterNotice' => 'Merci, votre adresse est inscrite à la newsletter.']);
     }
 
-    private function issueCode(string $email, string $first = '', string $last = ''): void
+    #[Route('/newsletter/desabonnement/{token}', name: 'newsletter_unsubscribe', requirements: ['token' => '[a-f0-9]{48}'], methods: ['GET', 'POST'])]
+    public function newsletterUnsubscribe(string $token, Request $request): Response
     {
+        $statement = $this->pdo->prepare('SELECT email, is_active FROM newsletter_subscribers WHERE unsubscribe_token = ?');
+        $statement->execute([$token]);
+        $subscriber = $statement->fetch();
+        if (!$subscriber) return new Response('Lien de désabonnement invalide.', 404);
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $this->pdo->prepare('UPDATE newsletter_subscribers SET is_active = 0, unsubscribed_at = CURRENT_TIMESTAMP WHERE unsubscribe_token = ?')
+                ->execute([$token]);
+            $subscriber['is_active'] = 0;
+        }
+
+        return $this->page($request, 'newsletter_unsubscribe', ['subscriber' => $subscriber, 'unsubscribeToken' => $token]);
+    }
+
+    private function issueCode(string $email, string $first = '', string $last = '', bool $newsletterOptIn = false, string $clientIp = ''): void
+    {
+        if (!$this->reserveLoginCodeRateLimit($email, $clientIp)) {
+            throw new MailerException('Limite de demandes atteinte. Attendez un peu avant de demander un nouveau code.');
+        }
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $this->pdo->prepare('INSERT INTO login_codes (email, code_hash, expires_at, first_name, last_name) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at), first_name = VALUES(first_name), last_name = VALUES(last_name)')
-            ->execute([$email, password_hash($code, PASSWORD_DEFAULT), time() + 600, $first, $last]);
+        $this->pdo->prepare('INSERT INTO login_codes (email, code_hash, expires_at, failed_attempts, first_name, last_name, newsletter_opt_in) VALUES (?, ?, ?, 0, ?, ?, ?) ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at), failed_attempts = 0, first_name = VALUES(first_name), last_name = VALUES(last_name), newsletter_opt_in = VALUES(newsletter_opt_in)')
+            ->execute([$email, password_hash($code, PASSWORD_DEFAULT), time() + 600, $first, $last, $newsletterOptIn ? 1 : 0]);
         try {
-            $this->mailer->send($email, 'Votre code de connexion', "Votre code est : $code\n\nIl expire dans 10 minutes.");
+            $this->mailer->sendLoginCode($email, $code);
         } catch (MailerException $exception) {
             $this->pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$email]);
+            throw $exception;
+        }
+    }
+
+    private function reserveLoginCodeRateLimit(string $email, string $clientIp): bool
+    {
+        $now = time();
+        $secret = trim((string) ($_SERVER['APP_SECRET'] ?? $_ENV['APP_SECRET'] ?? '')) ?: 'surpricase-local-rate-limit';
+        $buckets = [[hash_hmac('sha256', 'email:'.mb_strtolower($email), $secret), 1, 60]];
+        if ($clientIp !== '') {
+            $buckets[] = [hash_hmac('sha256', 'ip:'.$clientIp, $secret), 10, 3600];
+        }
+        usort($buckets, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+
+        $this->pdo->prepare('DELETE FROM login_code_rate_limits WHERE window_started_at < ?')->execute([$now - 86400]);
+        $this->pdo->beginTransaction();
+        try {
+            foreach ($buckets as [$hash, $limit, $window]) {
+                $this->pdo->prepare('INSERT IGNORE INTO login_code_rate_limits (bucket_hash, window_started_at, attempt_count) VALUES (?, ?, 0)')->execute([$hash, $now]);
+                $statement = $this->pdo->prepare('SELECT window_started_at, attempt_count FROM login_code_rate_limits WHERE bucket_hash = ? FOR UPDATE');
+                $statement->execute([$hash]);
+                $bucket = $statement->fetch();
+                $startedAt = (int) $bucket['window_started_at'];
+                $attemptCount = (int) $bucket['attempt_count'];
+                if ($now - $startedAt >= $window) {
+                    $startedAt = $now;
+                    $attemptCount = 0;
+                }
+                if ($attemptCount >= $limit) {
+                    $this->pdo->rollBack();
+                    return false;
+                }
+                $this->pdo->prepare('UPDATE login_code_rate_limits SET window_started_at = ?, attempt_count = ? WHERE bucket_hash = ?')->execute([$startedAt, $attemptCount + 1, $hash]);
+            }
+            $this->pdo->commit();
+
+            return true;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
             throw $exception;
         }
     }
@@ -649,6 +893,20 @@ final class AppController
         }
     }
 
+    private function subscribeNewsletter(string $email, ?int $userId, string $source): void
+    {
+        $token = bin2hex(random_bytes(24));
+        $statement = $this->pdo->prepare('INSERT INTO newsletter_subscribers (email, unsubscribe_token, is_active, user_id, consent_source, subscribed_at, unsubscribed_at) VALUES (?, ?, 1, ?, ?, CURRENT_TIMESTAMP, NULL) ON DUPLICATE KEY UPDATE unsubscribe_token = COALESCE(unsubscribe_token, VALUES(unsubscribe_token)), is_active = 1, user_id = COALESCE(VALUES(user_id), user_id), consent_source = VALUES(consent_source), subscribed_at = CURRENT_TIMESTAMP, unsubscribed_at = NULL');
+        $statement->execute([$email, $token, $userId, $source]);
+    }
+
+    private function isNewsletterAdmin(array $user): bool
+    {
+        $adminEmail = strtolower(trim((string) ($_SERVER['NEWSLETTER_ADMIN_EMAIL'] ?? $_ENV['NEWSLETTER_ADMIN_EMAIL'] ?? 'mthuet.pro@gmail.com')));
+
+        return strtolower((string) $user['email']) === $adminEmail;
+    }
+
     private function page(Request $request, string $template, array $data = []): Response
     {
         $token = $request->getSession()->get('csrf_token');
@@ -657,6 +915,20 @@ final class AppController
             $request->getSession()->set('csrf_token', $token);
         }
         $loggedIn = (bool) $request->getSession()->get('user_id');
+        $layoutEmail = '';
+        $layoutNewsletterSubscribed = false;
+        $layoutIsNewsletterAdmin = false;
+        if ($loggedIn) {
+            $statement = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+            $statement->execute([$request->getSession()->get('user_id')]);
+            $layoutEmail = (string) $statement->fetchColumn();
+            if ($layoutEmail !== '') {
+                $layoutIsNewsletterAdmin = $this->isNewsletterAdmin(['email' => $layoutEmail]);
+                $statement = $this->pdo->prepare('SELECT is_active FROM newsletter_subscribers WHERE email = ?');
+                $statement->execute([$layoutEmail]);
+                $layoutNewsletterSubscribed = (bool) $statement->fetchColumn();
+            }
+        }
         $basePath = rtrim($request->getBasePath(), '/');
         $url = static fn (string $path): string => $basePath.'/'.ltrim($path, '/');
         $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
