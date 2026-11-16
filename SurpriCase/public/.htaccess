@@ -1,4 +1,5 @@
 DirectoryIndex index.php
+Options -Indexes
 
 <IfModule mod_negotiation.c>
     Options -MultiViews
