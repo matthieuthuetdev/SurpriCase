@@ -8,8 +8,8 @@
   <div class="col-md-6"><section class="form-card h-100"><p class="eyebrow">Ma collection</p><h2 class="h5"><?= $calendarCount ?> calendrier(s)</h2><p class="mb-0"><a href="<?= $e($url('/tableau-de-bord')) ?>">Gérer mes calendriers</a></p></section></div>
 </div>
 <section class="form-card mb-4" id="newsletter">
-  <p class="eyebrow">Préférences e-mail</p><h2 class="h5">Newsletter SuurpriCase</h2>
-  <p class="text-secondary">Recevez les nouveautés, les idées de calendriers et les annonces de SuurpriCase par e-mail.</p>
+  <p class="eyebrow">Préférences e-mail</p><h2 class="h5">Newsletter SurpriCase</h2>
+  <p class="text-secondary">Recevez les nouveautés, les idées de calendriers et les annonces de SurpriCase par e-mail.</p>
   <form method="post" action="<?= $e($url('/mon-compte/newsletter')) ?>"><input type="hidden" name="_token" value="<?= $e($token) ?>"><input type="hidden" name="subscribe" value="<?= $newsletterSubscribed ? '0' : '1' ?>"><button class="btn <?= $newsletterSubscribed ? 'btn-outline-love' : 'btn-love' ?>" type="submit"><?= $newsletterSubscribed ? 'Se désabonner de la newsletter' : 'M’inscrire à la newsletter' ?></button></form>
 </section>
 <section class="form-card mb-4"><div class="d-flex justify-content-between align-items-center gap-3 mb-3"><div><p class="eyebrow mb-1">Achats et paiements</p><h2 class="h5 mb-0">Mes commandes</h2></div><a class="btn btn-outline-love" href="<?= $e($url('/offres')) ?>">Acheter un calendrier</a></div>
@@ -17,4 +17,4 @@
   <div class="vstack gap-2"><?php foreach ($orders as $order): ?><article class="unpaid-order-card d-flex flex-wrap justify-content-between align-items-center gap-3"><div><strong>Commande <?= $e($order['order_reference']) ?></strong><div class="small text-secondary"><?= (int) $order['item_count'] ?> calendrier(s) · <?= number_format(((int) $order['total_cents']) / 100, 2, ',', ' ') ?> € · <?= $order['payment_status'] === 'paid' ? 'Payée' : 'Paiement en attente' ?></div></div><?php if ($order['payment_status'] !== 'paid'): ?><a class="btn btn-outline-love" href="<?= $e($url('/commandes/'.(int) $order['id'].'/paiement')) ?>">Paiement bientôt disponible</a><?php endif ?></article><?php endforeach ?></div>
   <p class="small text-secondary mt-3 mb-0">Le paiement en ligne n’est pas encore disponible. Aucun montant ne sera prélevé pour le moment.</p>
 <?php endif ?></section>
-<?php if ($isNewsletterAdmin): ?><section class="form-card"><p class="eyebrow">Administration</p><h2 class="h5">Outils SuurpriCase</h2><a class="btn btn-love" href="<?= $e($url('/administration/newsletter')) ?>">Statistiques et newsletters</a></section><?php endif ?>
+<?php if ($isNewsletterAdmin): ?><section class="form-card"><p class="eyebrow">Administration</p><h2 class="h5">Outils SurpriCase</h2><a class="btn btn-love" href="<?= $e($url('/administration/newsletter')) ?>">Statistiques et newsletters</a></section><?php endif ?>
