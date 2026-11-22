@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#9e3447">
-  <title><?= isset($title) ? $e($title).' · ' : '' ?>SuurpriCase</title>
+  <title><?= isset($title) ? $e($title).' · ' : '' ?>SurpriCase</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="<?= $e($url('/styles/app.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/shop.css')) ?>" rel="stylesheet">
@@ -14,7 +14,7 @@
 <body>
 <nav class="navbar navbar-expand-lg navbar-dark site-nav">
   <div class="container">
-    <a class="navbar-brand" href="<?= $e($url('/')) ?>" aria-label="SuurpriCase — accueil"><img class="site-logo" src="<?= $e($url('/images/logo.png')) ?>" alt="SuurpriCase"></a>
+    <a class="navbar-brand" href="<?= $e($url('/')) ?>" aria-label="SurpriCase — accueil"><img class="site-logo" src="<?= $e($url('/images/logo.png')) ?>" alt="SurpriCase"></a>
     <button class="navbar-toggler text-white" type="button" data-bs-toggle="collapse" data-bs-target="#mainMenu" aria-controls="mainMenu" aria-expanded="false" aria-label="Ouvrir le menu">Menu</button>
     <div class="collapse navbar-collapse" id="mainMenu">
       <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
@@ -34,7 +34,7 @@
   </div>
 </nav>
 <main class="container py-5"><?= $body ?></main>
-<footer class="border-top py-4 mt-5"><div class="container"><div class="row g-4 align-items-end"><div class="col-lg-4"><p class="eyebrow mb-1">SuurpriCase</p><p class="small text-secondary mb-0">Un calendrier à partager, une attention chaque jour.</p></div><div class="col-lg-3"><h2 class="h6">Besoin d’aide&nbsp;?</h2><a href="<?= $e($url('/comment-ca-marche')) ?>">Comment ça marche&nbsp;?</a></div><div class="col-lg-5"><h2 class="h6">Recevoir les nouvelles de SuurpriCase</h2>
+<footer class="border-top py-4 mt-5"><div class="container"><div class="row g-4 align-items-end"><div class="col-lg-4"><p class="eyebrow mb-1">SurpriCase</p><p class="small text-secondary mb-0">Un calendrier à partager, une attention chaque jour.</p></div><div class="col-lg-3"><h2 class="h6">Besoin d’aide&nbsp;?</h2><a href="<?= $e($url('/comment-ca-marche')) ?>">Comment ça marche&nbsp;?</a></div><div class="col-lg-5"><h2 class="h6">Recevoir les nouvelles de SurpriCase</h2>
 <?php if ($loggedIn && $layoutNewsletterSubscribed): ?>
   <span class="small text-secondary">Vous êtes inscrit(e) avec <?= $e($layoutEmail) ?> · <a class="link-secondary" href="<?= $e($url('/mon-compte#newsletter')) ?>">Gérer mes préférences</a></span>
 <?php elseif ($loggedIn): ?>
