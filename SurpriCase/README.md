@@ -1,4 +1,4 @@
-# SuurpriCase
+# SurpriCase
 
 Application Symfony 7.4 pour créer et partager un calendrier de l’Avent de 25 cases.
 
