@@ -5,7 +5,7 @@
     <div class="col-lg-7">
       <p class="eyebrow">Une surprise à découvrir chaque jour</p>
       <h1 class="display-5 fw-bold mb-3">Transformez décembre en 25 petites attentions.</h1>
-      <p class="lead text-secondary mb-4">SuurpriCase vous permet de créer un calendrier de l’Avent numérique personnalisé. Écrivez un mot, ajoutez une photo dans les formules qui le permettent, puis partagez un lien privé avec la personne à qui vous l’offrez.</p>
+      <p class="lead text-secondary mb-4">SurpriCase vous permet de créer un calendrier de l’Avent numérique personnalisé. Écrivez un mot, ajoutez une photo dans les formules qui le permettent, puis partagez un lien privé avec la personne à qui vous l’offrez.</p>
       <div class="d-flex flex-wrap gap-2">
         <a class="btn btn-love btn-lg" href="<?= $e($url('/inscription')) ?>">Créer mon calendrier</a>
         <a class="btn btn-outline-love btn-lg" href="<?= $e($url('/comment-ca-marche')) ?>">Découvrir le fonctionnement</a>
