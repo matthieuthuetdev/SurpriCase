@@ -34,13 +34,34 @@ final class Mailer
             throw new MailerException('Le texte de la newsletter contient un problème d’encodage. Corrigez-le avant de l’envoyer.');
         }
         $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $messageHtml = nl2br($escape($message), false);
+        $isHtml = preg_match('~</?(?:p|br|h[1-6]|ul|ol|li|strong|b|em|i|u|blockquote|hr)\b~i', $message) === 1;
+        $messageHtml = $isHtml ? $this->sanitizeNewsletterHtml($message) : nl2br($escape($message), false);
         ob_start();
         require dirname(__DIR__, 2).'/templates/emails/newsletter.php';
         $html = (string) ob_get_clean();
+        if ($isHtml) {
+            $plainMessage = str_ireplace(['</p>', '</h1>', '</h2>', '</h3>', '</h4>', '</li>', '<br>', '<br/>', '<br />'], "\n", $messageHtml);
+            $message = html_entity_decode(strip_tags($plainMessage), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
         $text = $message."\n\nVous recevez cet e-mail car vous êtes inscrit(e) à la newsletter SurpriCase.\nPour vous désabonner : $unsubscribeUrl";
 
         $this->send($recipient, $subject, $text, $html);
+    }
+
+    private function sanitizeNewsletterHtml(string $html): string
+    {
+        $allowedTags = '<p><br><h1><h2><h3><h4><h5><h6><ul><ol><li><strong><b><em><i><u><blockquote><hr>';
+        $clean = strip_tags($html, $allowedTags);
+        $clean = preg_replace('~<(\/?)\s*(p|br|h[1-6]|ul|ol|li|strong|b|em|i|u|blockquote|hr)\b[^>]*>~i', '<$1$2>', $clean) ?? '';
+        foreach ([
+            'h2' => ' style="margin:26px 0 8px;font-size:20px;line-height:1.4;color:#30282a"',
+            'h3' => ' style="margin:22px 0 8px;font-size:18px;line-height:1.4;color:#30282a"',
+            'p' => ' style="margin:0 0 14px"',
+        ] as $tag => $style) {
+            $clean = str_ireplace('<'.$tag.'>', '<'.$tag.$style.'>', $clean);
+        }
+
+        return $clean;
     }
 
     public function sendCalendarInvitation(string $recipient, string $firstName, string $ownerName, string $calendarUrl, string $personalMessage = '', bool $isPaid = true): void
