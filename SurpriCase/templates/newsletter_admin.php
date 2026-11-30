@@ -19,7 +19,7 @@
   <form method="post" class="mt-3"><input type="hidden" name="_token" value="<?= $e($token) ?>"><label class="form-label" for="newsletter-ai-prompt">Sujet et informations à inclure</label><textarea class="form-control" id="newsletter-ai-prompt" name="ai_prompt" rows="3" maxlength="2000" placeholder="Ex. Annoncer les nouveautés de décembre et remercier les premiers abonnés."><?= $e($aiPrompt ?? '') ?></textarea><button class="btn btn-outline-love mt-2" type="submit" name="action" value="ai_draft">Rédiger avec l’IA (1 boule)</button><p class="form-text mb-0">L’IA prépare un brouillon, elle ne l’envoie pas. Relisez-le puis enregistrez-le avant tout envoi.</p></form></div>
   <form method="post" class="vstack gap-3" data-newsletter-compose><input type="hidden" name="_token" value="<?= $e($token) ?>">
     <div><label class="form-label" for="campaign-subject">Objet</label><input class="form-control" id="campaign-subject" name="subject" value="<?= $e($draftSubject ?? '') ?>" maxlength="200" required></div>
-    <div><label class="form-label" for="campaign-message">Message</label><textarea class="form-control" id="campaign-message" name="message" rows="8" required><?= $e($draftMessage ?? '') ?></textarea><div class="form-text">Le contenu est enregistré en base de données avant tout envoi.</div></div>
+    <div><label class="form-label" for="campaign-message">Message (texte ou HTML)</label><textarea class="form-control" id="campaign-message" name="message" rows="8" required><?= $e($draftMessage ?? '') ?></textarea><div class="form-text">Tu peux utiliser du HTML pour structurer le contenu. Balises acceptées : &lt;h2&gt;, &lt;h3&gt;, &lt;p&gt;, &lt;strong&gt;, &lt;ul&gt;, &lt;ol&gt;, &lt;li&gt; et &lt;br&gt;. Les attributs sont retirés pour sécuriser l’e-mail.</div></div>
     <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-love" type="submit" name="action" value="draft">Enregistrer le brouillon</button><button class="btn btn-love" type="submit" name="action" value="send" data-send-newsletter data-recipient-count="<?= (int) $stats['active_subscriber_count'] ?>">Envoyer aux <?= (int) $stats['active_subscriber_count'] ?> abonné(s)</button></div>
   </form>
   <section class="mt-4" aria-label="Aperçu de la newsletter">
@@ -52,13 +52,39 @@ if(newsletterForm){
   const headingPreview=document.querySelector('[data-newsletter-preview-heading]');
   const bodyPreview=document.querySelector('[data-newsletter-preview-body]');
   const defaultSubject='Objet de la newsletter';
+  const allowedNewsletterTags=new Set(['p','br','h1','h2','h3','h4','h5','h6','ul','ol','li','strong','b','em','i','u','blockquote','hr']);
+  const newsletterPreviewStyles={h2:{margin:'26px 0 8px',fontSize:'20px',lineHeight:'1.4',color:'#30282a'},h3:{margin:'22px 0 8px',fontSize:'18px',lineHeight:'1.4',color:'#30282a'},p:{margin:'0 0 14px'}};
+  const safeNewsletterHtml=(source)=>{
+    const parsed=new DOMParser().parseFromString(source,'text/html');
+    const output=document.createElement('div');
+    const copySafeNode=(node,parent)=>{
+      if(node.nodeType===Node.TEXT_NODE){parent.append(document.createTextNode(node.nodeValue||''));return;}
+      if(node.nodeType!==Node.ELEMENT_NODE)return;
+      const tag=node.tagName.toLowerCase();
+      const destination=allowedNewsletterTags.has(tag)?document.createElement(tag):parent;
+      if(destination!==parent&&newsletterPreviewStyles[tag])Object.assign(destination.style,newsletterPreviewStyles[tag]);
+      for(const child of node.childNodes)copySafeNode(child,destination);
+      if(destination!==parent)parent.append(destination);
+    };
+    for(const node of parsed.body.childNodes)copySafeNode(node,output);
+    return output.innerHTML;
+  };
+  const isNewsletterHtml=(value)=>/<\/?(?:p|br|h[1-6]|ul|ol|li|strong|b|em|i|u|blockquote|hr)\b/i.test(value);
   const updateNewsletterPreview=()=>{
     const title=subject.value.trim()||defaultSubject;
     subjectPreview.textContent=title;
     headingPreview.textContent=title;
-    bodyPreview.textContent=message.value||'Votre message apparaîtra ici.';
+    const value=message.value||'Votre message apparaîtra ici.';
+    if(isNewsletterHtml(value)){
+      bodyPreview.innerHTML=safeNewsletterHtml(value);
+      bodyPreview.style.whiteSpace='normal';
+    }else{
+      bodyPreview.textContent=value;
+      bodyPreview.style.whiteSpace='pre-line';
+    }
   };
   subject.addEventListener('input',updateNewsletterPreview);
   message.addEventListener('input',updateNewsletterPreview);
+  updateNewsletterPreview();
 }
 </script>
