@@ -1,5 +1,6 @@
 <?php if (!empty($newsletterNotice)): ?><div class="alert alert-success" role="status"><?= $e($newsletterNotice) ?></div><?php endif ?>
 <?php if (!empty($newsletterError)): ?><div class="alert alert-danger" role="alert"><?= $e($newsletterError) ?></div><?php endif ?>
+<?php $introDays = range(1, 25); shuffle($introDays); ?>
 <section class="hero-card p-4 p-md-5">
   <div class="row align-items-center g-4">
     <div class="col-lg-7">
@@ -12,7 +13,7 @@
       </div>
       <p class="small text-secondary mt-3 mb-0">La création est disponible dès maintenant. Le paiement en ligne arrivera plus tard ; aucun débit n’est effectué.</p>
     </div>
-    <div class="col-lg-5"><div class="intro-grid" aria-label="Aperçu d’un calendrier de l’Avent"><?php for($i=1;$i<=25;$i++): ?><div class="intro-tile <?= $i === 25 ? 'tile-star' : 'tile-'.(($i%5)+1) ?>"><?= $i === 25 ? '★' : $i ?></div><?php endfor ?></div></div>
+    <div class="col-lg-5"><div class="intro-grid" aria-label="Aperçu d’un calendrier de l’Avent"><?php foreach ($introDays as $dayNumber): ?><div class="intro-tile <?= $dayNumber === 25 ? 'tile-star' : 'tile-'.(($dayNumber%5)+1) ?>"><?= $dayNumber === 25 ? '★' : $dayNumber ?></div><?php endforeach ?></div></div>
   </div>
 </section>
 
