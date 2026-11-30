@@ -400,8 +400,12 @@ final class AppController
             if ($success) {
                 $phpCli = PHP_BINDIR.DIRECTORY_SEPARATOR.(PHP_OS_FAMILY === 'Windows' ? 'php.exe' : 'php');
                 if (!is_file($phpCli)) $phpCli = 'php';
-                $cache = $this->runAdminCommand([$phpCli, 'bin/console', 'cache:clear', '--env=prod'], $this->projectDir);
-                $output .= "\n\n$ php bin/console cache:clear --env=prod\n".$cache['output'];
+                $appEnvironment = $_SERVER['APP_ENV'] ?? $_ENV['APP_ENV'] ?? 'prod';
+                if (!preg_match('/^[A-Za-z0-9_-]+$/', $appEnvironment)) {
+                    $appEnvironment = 'prod';
+                }
+                $cache = $this->runAdminCommand([$phpCli, 'bin/console', 'cache:clear', '--env='.$appEnvironment], $this->projectDir);
+                $output .= "\n\n$ php bin/console cache:clear --env=".$appEnvironment."\n".$cache['output'];
                 $success = $cache['exit_code'] === 0;
             } else {
                 $output .= "\nLe cache n’a pas été vidé, car la mise à jour Git a échoué.";
