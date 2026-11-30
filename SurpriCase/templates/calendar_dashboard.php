@@ -23,7 +23,7 @@
           <h3 class="h5 mt-3">Un calendrier vous attend !</h3>
           <p>Bonjour <?= $e($recipient['first_name']) ?>,</p>
           <p><?= $e($user['first_name'].' '.$user['last_name']) ?> vous a préparé un calendrier de l’Avent SurpriCase, avec une surprise à découvrir au fil des jours.</p>
-          <?php if (($recipient['payment_status'] ?? '') !== 'paid'): ?><p class="small text-secondary">Le calendrier sera accessible dès que la personne qui vous l’offre aura réglé sa commande.</p><?php endif ?>
+          <?php if (($recipient['payment_status'] ?? '') !== 'paid'): ?><p class="small text-secondary">Les 15 premières cases sont accessibles au fil des jours sans paiement. Les suivantes seront disponibles après l’activation du paiement et le règlement de la commande.</p><?php endif ?>
           <p data-invitation-preview-message class="text-break" style="white-space:pre-line"></p>
           <p><a href="<?= $e($recipient['share_link']) ?>">Ouvrir mon calendrier</a></p>
           <p class="small text-secondary"><strong>Quelques astuces :</strong><br>Ajoutez cette page à vos favoris. Sur iPhone, ouvrez le lien dans Safari, touchez Partager, puis Sur l’écran d’accueil. Sur Android, ouvrez le lien dans Chrome, touchez ⋮, puis Ajouter à l’écran d’accueil (ou Installer l’application si l’option apparaît).</p>
