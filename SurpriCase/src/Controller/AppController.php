@@ -601,6 +601,8 @@ final class AppController
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
             }
             $newImagePaths = [];
+            $requestedRemovals = array_values(array_unique(array_map('strval', ($request->request->all()['remove_images'] ?? []))));
+            $removedImagePaths = array_values(array_intersect($entry['images'], $requestedRemovals));
             $generatedPath = (string) $request->request->get('generated_image_path', '');
             if ($generatedPath !== '' && preg_match('#^/uploads/ia_[a-f0-9]{32}\.png$#', $generatedPath) && is_file($this->projectDir.'/public'.$generatedPath)) {
                 $newImagePaths[] = $generatedPath;
@@ -610,7 +612,7 @@ final class AppController
             if ($calendar['plan'] === 'leger' && ($images || $newImagePaths)) {
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
             }
-            if (count($entry['images']) + count($images) + count($newImagePaths) > 10) {
+            if (count($entry['images']) - count($removedImagePaths) + count($images) + count($newImagePaths) > 10) {
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Une case peut contenir jusqu’à 10 images.']);
             }
             foreach ($images as $image) {
@@ -655,8 +657,17 @@ final class AppController
             $this->pdo->beginTransaction();
             try {
                 $this->pdo->prepare('UPDATE days SET message = ? WHERE calendar_id = ? AND day_number = ?')->execute([$message, $calendarId, $day]);
+                if ($removedImagePaths) {
+                    $deleteImage = $this->pdo->prepare('DELETE FROM day_images WHERE day_id = ? AND image_path = ?');
+                    foreach ($removedImagePaths as $removedPath) {
+                        if ($removedPath === (string) $entry['image_path']) {
+                            $this->pdo->prepare("UPDATE days SET image_path = '' WHERE id = ?")->execute([$entry['id']]);
+                        }
+                        $deleteImage->execute([$entry['id'], $removedPath]);
+                    }
+                }
                 $insertImage = $this->pdo->prepare('INSERT INTO day_images (day_id, image_path, sort_order) VALUES (?, ?, ?)');
-                $imageOrder = count($entry['images']);
+                $imageOrder = count($entry['images']) - count($removedImagePaths);
                 foreach ($newImagePaths as $newImagePath) {
                     $insertImage->execute([$entry['id'], $newImagePath, $imageOrder++]);
                 }
@@ -664,6 +675,13 @@ final class AppController
             } catch (\Throwable $exception) {
                 if ($this->pdo->inTransaction()) $this->pdo->rollBack();
                 throw $exception;
+            }
+            foreach ($removedImagePaths as $removedPath) {
+                if (!preg_match('#^/uploads/(?:[a-f0-9]{32}\.(?:jpg|png|webp)|ia_[a-f0-9]{32}\.png)$#', $removedPath)) continue;
+                $stillUsed = $this->pdo->prepare('SELECT (SELECT COUNT(*) FROM days WHERE image_path = ?) + (SELECT COUNT(*) FROM day_images WHERE image_path = ?)');
+                $stillUsed->execute([$removedPath, $removedPath]);
+                $file = $this->projectDir.'/public'.$removedPath;
+                if (!(int) $stillUsed->fetchColumn() && is_file($file)) @unlink($file);
             }
 
             return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId, $request);
