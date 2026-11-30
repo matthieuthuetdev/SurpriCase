@@ -43,6 +43,40 @@ final class Mailer
         $this->send($recipient, $subject, $text, $html);
     }
 
+    public function sendCalendarInvitation(string $recipient, string $firstName, string $ownerName, string $calendarUrl, string $personalMessage = '', bool $isPaid = true): void
+    {
+        foreach ([$firstName, $ownerName, $calendarUrl, $personalMessage] as $value) {
+            if (!mb_check_encoding($value, 'UTF-8') || str_contains($value, "\u{FFFD}")) {
+                throw new MailerException('Le message contient un problème d’encodage. Corrigez-le avant de l’envoyer.');
+            }
+        }
+
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeFirst = $escape($firstName);
+        $safeOwner = $escape($ownerName);
+        $safeUrl = $escape($calendarUrl);
+        $messageHtml = trim($personalMessage) === '' ? '' : '<div style="margin:20px 0;padding:16px;border-radius:10px;background:#fff8f8;border:1px solid #f0dce0;white-space:pre-line">'.$escape(trim($personalMessage)).'</div>';
+        $html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+            .'<body style="margin:0;padding:32px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden">'
+            .'<tr><td style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</td></tr><tr><td style="padding:30px"><h1 style="margin:0 0 18px;font-size:25px;color:#30282a">Un calendrier vous attend !</h1>'
+            .'<p style="font-size:16px;line-height:1.65">Bonjour '.$safeFirst.',</p><p style="font-size:16px;line-height:1.65">'.$safeOwner.' vous a préparé un calendrier de l’Avent SurpriCase, avec une surprise à découvrir au fil des jours.</p>'
+            .(!$isPaid ? '<p style="padding:12px 14px;border-radius:8px;background:#fff5dd;color:#624b16;font-size:14px;line-height:1.6">Le calendrier sera accessible dès que la personne qui vous l’offre aura réglé sa commande.</p>' : '').$messageHtml
+            .'<p style="text-align:center;margin:28px 0"><a href="'.$safeUrl.'" style="display:inline-block;padding:14px 24px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Ouvrir mon calendrier</a></p>'
+            .'<p style="font-size:14px;line-height:1.6;color:#61575a"><strong>Quelques astuces :</strong><br>• Ajoutez cette page à vos favoris pour la retrouver facilement.<br>• Sur iPhone, ouvrez le lien dans Safari, touchez <strong>Partager</strong>, puis <strong>Sur l’écran d’accueil</strong>.<br>• Sur Android, ouvrez le lien dans Chrome, touchez le menu <strong>⋮</strong>, puis <strong>Ajouter à l’écran d’accueil</strong> (ou <strong>Installer l’application</strong> si l’option apparaît).</p>'
+            .'<p style="font-size:13px;line-height:1.6;color:#766b6e">Gardez ce lien privé : il permet d’accéder à votre calendrier.</p><p style="margin:24px 0 0;font-size:14px;color:#61575a">À bientôt,<br><strong>L’équipe SurpriCase</strong></p></td></tr></table></body></html>';
+        $text = "Bonjour $firstName,\n\n$ownerName vous a préparé un calendrier de l’Avent SurpriCase, avec une surprise à découvrir au fil des jours.\n\n"
+            .(trim($personalMessage) !== '' ? trim($personalMessage)."\n\n" : '')
+            .(!$isPaid ? "L’accès au calendrier sera disponible dès que la personne qui vous l’offre aura réglé sa commande.\n\n" : '')
+            ."Ouvrir mon calendrier : $calendarUrl\n\nQuelques astuces :\n- Ajoutez cette page à vos favoris pour la retrouver facilement.\n- Sur iPhone : ouvrez le lien dans Safari, touchez Partager, puis Sur l’écran d’accueil.\n- Sur Android : ouvrez le lien dans Chrome, touchez le menu ⋮, puis Ajouter à l’écran d’accueil (ou Installer l’application si l’option apparaît).\n\nGardez ce lien privé : il permet d’accéder à votre calendrier.\n\nÀ bientôt,\nL’équipe SurpriCase";
+
+        try {
+            $this->send($recipient, 'Un calendrier SurpriCase vous attend !', $text, $html);
+        } catch (PHPMailerException $exception) {
+            error_log('PHPMailer invitation failure: '.$exception->getMessage());
+            throw new MailerException('Le courriel n’a pas pu être envoyé. Vérifiez les paramètres SMTP et l’adresse du destinataire.');
+        }
+    }
+
     public function send(string $recipient, string $subject, string $body, ?string $htmlBody = null): void
     {
         $dsn = $this->setting('MAILER_DSN');
