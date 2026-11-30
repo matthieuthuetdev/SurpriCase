@@ -1,7 +1,7 @@
 <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-4"><div><p class="eyebrow">Administration SurpriCase</p><h1 class="h2 mb-1">Statistiques et newsletters</h1><p class="text-secondary mb-0">Accès administrateur réservé au compte mthuet.pro@gmail.com.</p></div><a class="btn btn-outline-love" href="<?= $e($url('/mon-compte')) ?>">Mon compte</a></div>
 <?php if ($notice): ?><div class="alert alert-success"><?= $e($notice) ?></div><?php endif ?>
 <?php if ($error): ?><div class="alert alert-danger"><?= $e($error) ?></div><?php endif ?>
-<section class="form-card mb-4"><div class="d-flex flex-wrap align-items-start justify-content-between gap-3"><div><p class="eyebrow">Maintenance du site</p><h2 class="h5">Mettre à jour SurpriCase</h2><p class="text-secondary mb-2">Cette action lance <code>git pull origin</code> depuis le dépôt parent, puis <code>php bin/console cache:clear --env=prod</code> depuis le dossier Symfony. Le cache est vidé uniquement si la mise à jour Git réussit.</p><p class="small text-secondary mb-0">Le serveur doit autoriser les commandes PHP et permettre à son utilisateur web d’accéder au dépôt Git.</p></div><form method="post" action="<?= $e($url('/administration/maintenance/mise-a-jour')) ?>" onsubmit="return window.confirm('Lancer git pull origin puis vider le cache de production ?')"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-love" type="submit">Mettre à jour et vider le cache</button></form></div></section>
+<section class="form-card mb-4"><div class="d-flex flex-wrap align-items-start justify-content-between gap-3"><div><p class="eyebrow">Maintenance du site</p><h2 class="h5">Mettre à jour SurpriCase</h2><p class="text-secondary mb-2">Cette action lance <code>git pull origin</code> depuis le dépôt parent, puis <code>php bin/console cache:clear --env=prod</code> depuis le dossier Symfony. Le cache est vidé uniquement si la mise à jour Git réussit.</p><p class="small text-secondary mb-0">Le serveur doit autoriser les commandes PHP et permettre à son utilisateur web d’accéder au dépôt Git.</p></div><div class="d-flex flex-wrap align-items-center gap-2"><form method="post" action="<?= $e($url('/administration/maintenance/verifier-mises-a-jour')) ?>"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-outline-love" type="submit">Vérifier les mises à jour</button></form><form method="post" action="<?= $e($url('/administration/maintenance/mise-a-jour')) ?>" onsubmit="return window.confirm('Lancer git pull origin puis vider le cache de production ?')"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-love" type="submit">Mettre à jour et vider le cache</button></form><?php if ($updateCheckResult): ?><span class="small <?= $updateCheckResult['state'] === 'error' ? 'text-danger' : ($updateCheckResult['state'] === 'available' ? 'text-warning' : 'text-success') ?>" role="status" aria-live="polite"><?= $e($updateCheckResult['message']) ?></span><?php endif ?></div></div></section>
 <?php if ($maintenanceResult): ?><div class="alert <?= !empty($maintenanceResult['success']) ? 'alert-success' : 'alert-danger' ?>"><strong><?= !empty($maintenanceResult['success']) ? 'Opération terminée.' : 'La mise à jour a échoué.' ?></strong><pre class="mb-0 mt-2" style="white-space:pre-wrap;overflow-wrap:anywhere"><?= $e($maintenanceResult['output'] ?? '') ?></pre></div><?php endif ?>
 <section class="mb-4"><h2 class="h5 mb-3">Activité commerciale agrégée</h2><div class="row g-3">
   <div class="col-6 col-lg-3"><article class="info-card h-100"><p>Calendriers créés</p><strong class="fs-3"><?= (int) $stats['calendar_count'] ?></strong></article></div>
@@ -22,7 +22,43 @@
     <div><label class="form-label" for="campaign-message">Message</label><textarea class="form-control" id="campaign-message" name="message" rows="8" required><?= $e($draftMessage ?? '') ?></textarea><div class="form-text">Le contenu est enregistré en base de données avant tout envoi.</div></div>
     <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-love" type="submit" name="action" value="draft">Enregistrer le brouillon</button><button class="btn btn-love" type="submit" name="action" value="send" data-send-newsletter data-recipient-count="<?= (int) $stats['active_subscriber_count'] ?>">Envoyer aux <?= (int) $stats['active_subscriber_count'] ?> abonné(s)</button></div>
   </form>
+  <section class="mt-4" aria-label="Aperçu de la newsletter">
+    <h3 class="h6">Aperçu de l’e-mail</h3>
+    <p class="small text-secondary">L’aperçu reprend le modèle envoyé. Le lien de désabonnement final sera personnalisé pour chaque abonné.</p>
+    <div style="max-width:680px;margin:0 auto;padding:18px;background:#f7f2ef;border:1px solid #eadfda;border-radius:14px">
+      <div class="small text-secondary mb-3"><strong>Objet :</strong> <span data-newsletter-preview-subject><?= $e(($draftSubject ?? '') !== '' ? $draftSubject : 'Objet de la newsletter') ?></span></div>
+      <div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:14px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#30282a">
+        <div style="padding:22px 28px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</div>
+        <div style="padding:28px">
+          <p style="margin:0 0 12px;color:#9e3447;font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase">La newsletter</p>
+          <h4 style="margin:0 0 20px;font-size:24px;line-height:1.3;color:#30282a" data-newsletter-preview-heading><?= $e(($draftSubject ?? '') !== '' ? $draftSubject : 'Objet de la newsletter') ?></h4>
+          <div style="font-size:16px;line-height:1.75;color:#51484b;white-space:pre-line" data-newsletter-preview-body><?= $e(($draftMessage ?? '') !== '' ? $draftMessage : 'Votre message apparaîtra ici.') ?></div>
+        </div>
+        <div style="padding:16px 28px;background:#f7f2ef;font-size:11px;line-height:1.5;color:#8a7d80;text-align:center"><span style="color:#766b6e;text-decoration:underline">Se désabonner</span></div>
+      </div>
+      <p class="small text-secondary text-center mt-3 mb-0">Cet e-mail a été envoyé automatiquement. Merci de ne pas y répondre.</p>
+    </div>
+  </section>
 </section>
 <section class="form-card mb-4"><h2 class="h5">Consommation de l’IA</h2><p>Coût estimé cumulé : <strong><?= number_format($aiCostEstimateUsdMicros / 1000000, 6, ',', ' ') ?> $ US</strong>. La liste conserve l’usage de chaque requête.</p><p class="small text-secondary">OpenAI renvoie le nombre de jetons par requête. Ce coût est calculé avec les tarifs du modèle; le tableau de bord OpenAI facture des montants agrégés, donc le total facturé peut différer (taxes, traitement ou tarifs actualisés).</p><?php if (!$aiUsage): ?><p class="text-secondary mb-0">Aucun appel IA enregistré.</p><?php else: ?><div class="table-responsive"><table class="table align-middle"><thead><tr><th>Date</th><th>Compte</th><th>Fonction</th><th>Calendrier</th><th>Modèle</th><th>Jetons entrée / sortie</th><th>Coût estimé</th></tr></thead><tbody><?php foreach ($aiUsage as $usage): ?><tr><td><?= $e($usage['created_at']) ?></td><td><?= $e($usage['email']) ?></td><td><?= $e($usage['feature']) ?></td><td><?= $usage['calendar_id'] ? (int) $usage['calendar_id'] : '—' ?></td><td><?= $e($usage['model'] ?? '—') ?></td><td><?= (int) $usage['input_tokens'] ?> / <?= (int) $usage['output_tokens'] ?></td><td><?php if ($usage['estimated_cost_usd_micros'] === null): ?>—<?php else: ?><?= number_format((int) $usage['estimated_cost_usd_micros'] / 1000000, 6, ',', ' ') ?> $<?php endif ?></td></tr><?php endforeach ?></tbody></table></div><?php endif ?></section>
 <section class="form-card"><h2 class="h5">Historique des newsletters</h2><?php if (!$campaigns): ?><p class="text-secondary mb-0">Aucune newsletter enregistrée.</p><?php else: ?><div class="table-responsive"><table class="table align-middle"><thead><tr><th>Objet</th><th>État</th><th>Destinataires</th><th>Envoyés</th><th>Échecs</th><th>Date</th></tr></thead><tbody><?php foreach ($campaigns as $campaign): ?><tr><td><?= $e($campaign['subject']) ?></td><td><?= $e($campaign['status']) ?></td><td><?= (int) $campaign['recipient_count'] ?></td><td><?= (int) $campaign['sent_count'] ?></td><td><?= (int) $campaign['failed_count'] ?></td><td><?= $e($campaign['sent_at'] ?: $campaign['created_at']) ?></td></tr><?php endforeach ?></tbody></table></div><?php endif ?><p class="small text-secondary mb-0">Les statistiques présentées sont agrégées. Aucun suivi des ouvertures ou des clics n’est activé.</p></section>
-<script>document.querySelector('[data-newsletter-compose]')?.addEventListener('submit',function(event){const button=event.submitter;if(button?.matches('[data-send-newsletter]')&&!window.confirm('Envoyer cette newsletter à '+button.dataset.recipientCount+' abonné(s) actif(s) ?'))event.preventDefault();});</script>
+<script>
+const newsletterForm=document.querySelector('[data-newsletter-compose]');
+newsletterForm?.addEventListener('submit',function(event){const button=event.submitter;if(button?.matches('[data-send-newsletter]')&&!window.confirm('Envoyer cette newsletter à '+button.dataset.recipientCount+' abonné(s) actif(s) ?'))event.preventDefault();});
+if(newsletterForm){
+  const subject=newsletterForm.querySelector('#campaign-subject');
+  const message=newsletterForm.querySelector('#campaign-message');
+  const subjectPreview=document.querySelector('[data-newsletter-preview-subject]');
+  const headingPreview=document.querySelector('[data-newsletter-preview-heading]');
+  const bodyPreview=document.querySelector('[data-newsletter-preview-body]');
+  const defaultSubject='Objet de la newsletter';
+  const updateNewsletterPreview=()=>{
+    const title=subject.value.trim()||defaultSubject;
+    subjectPreview.textContent=title;
+    headingPreview.textContent=title;
+    bodyPreview.textContent=message.value||'Votre message apparaîtra ici.';
+  };
+  subject.addEventListener('input',updateNewsletterPreview);
+  message.addEventListener('input',updateNewsletterPreview);
+}
+</script>
