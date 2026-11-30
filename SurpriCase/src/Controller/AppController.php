@@ -213,7 +213,6 @@ final class AppController
         $draftMessage = '';
         $aiPrompt = '';
         $maintenanceResult = $request->getSession()->getFlashBag()->get('admin_maintenance');
-        $updateCheckResult = $request->getSession()->getFlashBag()->get('admin_update_check');
         $aiBalance = $this->aiCredits->syncProCalendarGrants((int) $user['id']);
         if ($request->query->get('result') === 'draft') $notice = 'Brouillon enregistré dans la base de données.';
         if ($request->query->get('result') === 'empty') $notice = 'Newsletter enregistrée. Aucun abonné actif ne la recevra pour le moment.';
@@ -343,7 +342,6 @@ final class AppController
             'aiUsage' => $aiUsage,
             'aiCostEstimateUsdMicros' => $aiCostEstimateUsdMicros,
             'maintenanceResult' => $maintenanceResult ? $maintenanceResult[array_key_last($maintenanceResult)] : null,
-            'updateCheckResult' => $updateCheckResult ? $updateCheckResult[array_key_last($updateCheckResult)] : null,
         ]);
     }
 
@@ -403,59 +401,6 @@ final class AppController
             fclose($lock);
         }
 
-        return $this->redirect('/administration/newsletter', $request);
-    }
-
-    #[Route('/administration/maintenance/verifier-mises-a-jour', name: 'admin_check_application_updates', methods: ['POST'])]
-    public function checkApplicationUpdates(Request $request): Response
-    {
-        $user = $this->requireUser($request);
-        if ($user instanceof Response) return $user;
-        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
-        $this->checkCsrf($request);
-
-        $repositoryRoot = dirname($this->projectDir);
-        if (!file_exists($repositoryRoot.'/.git')) {
-            $result = ['state' => 'error', 'message' => 'Dépôt Git introuvable dans le dossier parent de Symfony.'];
-        } else {
-            $lock = @fopen($this->projectDir.'/var/admin-update.lock', 'c');
-            if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
-                if (is_resource($lock)) fclose($lock);
-                $result = ['state' => 'error', 'message' => 'Une mise à jour ou une vérification est déjà en cours.'];
-            } else {
-                try {
-                    set_time_limit(300);
-                    $fetch = $this->runAdminCommand(['git', 'fetch', '--quiet', 'origin', 'main'], $repositoryRoot);
-                    if ($fetch['exit_code'] !== 0) {
-                        $result = ['state' => 'error', 'message' => 'Vérification Git impossible : '.mb_substr($fetch['output'], 0, 1200)];
-                    } else {
-                        $behind = $this->runAdminCommand(['git', 'rev-list', '--count', 'HEAD..FETCH_HEAD'], $repositoryRoot);
-                        $ahead = $this->runAdminCommand(['git', 'rev-list', '--count', 'FETCH_HEAD..HEAD'], $repositoryRoot);
-                        $localChanges = $this->runAdminCommand(['git', 'status', '--porcelain'], $repositoryRoot);
-                        if ($behind['exit_code'] !== 0 || $ahead['exit_code'] !== 0 || !ctype_digit(trim($behind['output'])) || !ctype_digit(trim($ahead['output']))) {
-                            $result = ['state' => 'error', 'message' => 'Git n’a pas pu comparer la version locale à origin/main.'];
-                        } else {
-                            $behindCount = (int) trim($behind['output']);
-                            $aheadCount = (int) trim($ahead['output']);
-                            $state = $behindCount > 0 ? 'available' : 'current';
-                            $message = $behindCount > 0
-                                ? sprintf('%d nouveau(x) commit(s) disponible(s) sur origin/main.', $behindCount)
-                                : 'SurpriCase est à jour avec origin/main.';
-                            if ($aheadCount > 0) $message .= sprintf(' La version locale contient aussi %d commit(s) non présents sur GitHub.', $aheadCount);
-                            if ($localChanges['output'] !== '') $message .= ' Attention : des modifications locales non publiées sont présentes sur le serveur.';
-                            $result = ['state' => $state, 'message' => $message];
-                        }
-                    }
-                } catch (\Throwable $exception) {
-                    $result = ['state' => 'error', 'message' => mb_substr($exception->getMessage(), 0, 1500)];
-                } finally {
-                    flock($lock, LOCK_UN);
-                    fclose($lock);
-                }
-            }
-        }
-
-        $request->getSession()->getFlashBag()->add('admin_update_check', $result);
         return $this->redirect('/administration/newsletter', $request);
     }
 
