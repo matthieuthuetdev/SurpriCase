@@ -768,14 +768,11 @@ final class AppController
         $sessionUserId = $request->getSession()->get('user_id');
         $isCreator = $sessionUserId && (int) $sessionUserId === (int) $calendar['user_id'];
         $paymentPending = $calendar['recipient_order_item_id'] !== null && $calendar['order_payment_status'] !== 'paid';
-        if ($paymentPending && !$isCreator) {
-            $response = $this->page($request, 'calendar_unpaid_preview');
-            $response->setStatusCode(403);
-            return $response;
-        }
+        $limitedUnpaidAccess = $paymentPending && !$isCreator;
 
         $actualDay = $this->currentAdventDay();
         $displayDay = $actualDay;
+        if ($limitedUnpaidAccess && $displayDay !== null) $displayDay = min($displayDay, 15);
         $countOpens = $actualDay !== null;
         $daysUntilAvailable = [];
         for ($targetDay = 1; $targetDay <= 25; ++$targetDay) {
@@ -792,6 +789,9 @@ final class AppController
             }
             if ($day === 25 && empty($calendar['include_day25'])) {
                 return new Response('Le cadeau du 25 décembre n’est pas activé.', 403);
+            }
+            if ($limitedUnpaidAccess && (int) $day > 15) {
+                return new Response('Les cases 16 à 25 seront accessibles lorsque la commande du calendrier aura été réglée.', 403);
             }
             if ($displayDay !== null && (int) $day > $displayDay) {
                 return new Response('Cette case n’est pas encore disponible.', 403);
@@ -810,6 +810,7 @@ final class AppController
                 'countOpens' => $countOpens,
                 'displayDay' => $displayDay,
                 'daysUntilAvailable' => $daysUntilAvailable,
+                'paymentPending' => $limitedUnpaidAccess,
                 'opened' => $day,
                 'openedEntry' => $entry,
             ]);
@@ -821,6 +822,7 @@ final class AppController
             'countOpens' => $countOpens,
             'displayDay' => $displayDay,
             'daysUntilAvailable' => $daysUntilAvailable,
+            'paymentPending' => $limitedUnpaidAccess,
         ]);
     }
 
