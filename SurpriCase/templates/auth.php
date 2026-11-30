@@ -23,3 +23,22 @@
   </form>
   <p class="small mt-3 mb-0"><?php if ($register): ?>Déjà inscrit·e ? <a href="<?= $e($url('/connexion')) ?>">Se connecter</a><?php else: ?>Pas encore de compte ? <a href="<?= $e($url('/inscription')) ?>">S’inscrire</a><?php endif ?></p>
 </section></div></div>
+<?php if (!empty($sent)): ?>
+<script>
+(() => {
+  const codeInput = document.getElementById('code');
+  const form = codeInput?.form;
+  if (!codeInput || !form) return;
+  let submitting = false;
+  const submitWhenComplete = () => {
+    const digits = codeInput.value.replace(/\D/g, '').slice(0, 6);
+    if (codeInput.value !== digits) codeInput.value = digits;
+    if (digits.length !== 6 || submitting) return;
+    submitting = true;
+    form.requestSubmit();
+  };
+  codeInput.addEventListener('input', submitWhenComplete);
+  codeInput.addEventListener('change', submitWhenComplete);
+})();
+</script>
+<?php endif ?>
