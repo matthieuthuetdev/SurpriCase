@@ -88,6 +88,15 @@ final class Database
                 UNIQUE KEY uniq_calendar_day (calendar_id, day_number),
                 CONSTRAINT fk_days_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS day_images (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                day_id INT UNSIGNED NOT NULL,
+                image_path VARCHAR(255) NOT NULL,
+                sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_day_images_day_order (day_id, sort_order, id),
+                CONSTRAINT fk_day_images_day FOREIGN KEY (day_id) REFERENCES days(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS ai_credit_accounts (
                 user_id INT UNSIGNED NOT NULL PRIMARY KEY,
                 balance_cents BIGINT NOT NULL DEFAULT 0,

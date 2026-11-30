@@ -439,12 +439,29 @@ final class AppController
         $statement = $this->pdo->prepare('SELECT * FROM days WHERE calendar_id = ? ORDER BY day_number');
         $statement->execute([$calendarId]);
         $days = $statement->fetchAll();
+        foreach ($days as &$dayEntry) {
+            $dayEntry['images'] = $this->dayImages($dayEntry);
+        }
+        unset($dayEntry);
         $calendar['share_link'] = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/'.$calendar['token'];
         $calendar['recipients'] = $this->recipientLinks($calendarId, $request);
         $calendar['recipient_price'] = self::PLANS[$calendar['plan']]['price'];
         $aiEmailBalance = $calendar['plan'] === 'pro' ? $this->aiCredits->syncProCalendarGrants((int) $user['id']) : 0;
 
         return $this->page($request, 'calendar_dashboard', ['user' => $user, 'calendar' => $calendar, 'days' => $days, 'aiEmailBalance' => $aiEmailBalance]);
+    }
+
+    #[Route('/tableau-de-bord/calendrier/{calendarId}/destinataires/ajouter', name: 'calendar_add_recipient_form', requirements: ['calendarId' => '\\d+'], methods: ['GET'])]
+    public function addCalendarRecipientForm(int $calendarId, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $calendar = $this->ownedCalendar($calendarId, (int) $user['id']);
+        if (!$calendar) return new Response('Calendrier introuvable.', 404);
+
+        $calendar['recipient_price'] = self::PLANS[$calendar['plan']]['price'];
+
+        return $this->page($request, 'calendar_add_recipient', ['calendar' => $calendar]);
     }
 
     #[Route('/tableau-de-bord/calendrier/{calendarId}/destinataires/ajouter', name: 'calendar_add_recipient', requirements: ['calendarId' => '\\d+'], methods: ['POST'])]
@@ -519,7 +536,7 @@ final class AppController
         $link = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/'.$recipient['token'];
         $ownerName = trim((string) $user['first_name'].' '.(string) $user['last_name']);
         try {
-            $this->mailer->sendCalendarInvitation($recipient['email'], $recipient['first_name'], $ownerName !== '' ? $ownerName : 'Une personne qui vous aime', $link, $message, ($recipient['payment_status'] ?? '') === 'paid');
+            $this->mailer->sendCalendarInvitation($recipient['email'], $recipient['first_name'], $ownerName !== '' ? $ownerName : 'Une personne qui vous aime', $link, $message);
         } catch (MailerException $exception) {
             return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?message='.rawurlencode($exception->getMessage()), $request);
         }
@@ -572,6 +589,7 @@ final class AppController
         if (!$entry) {
             return new Response('Case introuvable.', 404);
         }
+        $entry['images'] = $this->dayImages($entry);
 
         $aiBalance = $calendar['plan'] === 'pro' ? $this->aiCredits->syncProCalendarGrants((int) $user['id']) : 0;
 
@@ -582,14 +600,20 @@ final class AppController
                 $entry['message'] = $message;
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
             }
-            $path = $entry['image_path'];
+            $newImagePaths = [];
             $generatedPath = (string) $request->request->get('generated_image_path', '');
             if ($generatedPath !== '' && preg_match('#^/uploads/ia_[a-f0-9]{32}\.png$#', $generatedPath) && is_file($this->projectDir.'/public'.$generatedPath)) {
-                $path = $generatedPath;
+                $newImagePaths[] = $generatedPath;
             }
-            /** @var UploadedFile|null $image */
-            $image = $request->files->get('image');
-            if ($image !== null && $image->getError() !== UPLOAD_ERR_NO_FILE) {
+            /** @var list<UploadedFile> $images */
+            $images = array_values(array_filter((array) $request->files->get('images', []), static fn ($image): bool => $image instanceof UploadedFile && $image->getError() !== UPLOAD_ERR_NO_FILE));
+            if ($calendar['plan'] === 'leger' && ($images || $newImagePaths)) {
+                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
+            }
+            if (count($entry['images']) + count($images) + count($newImagePaths) > 10) {
+                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Une case peut contenir jusqu’à 10 images.']);
+            }
+            foreach ($images as $image) {
                 $entry['message'] = $message;
                 if (!$image->isValid()) {
                     $uploadError = match ($image->getError()) {
@@ -602,9 +626,6 @@ final class AppController
                     };
 
                     return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => $uploadError]);
-                }
-                if ($calendar['plan'] === 'leger') {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
                 }
                 $mimeType = $this->detectImageMimeType($image->getPathname());
                 if ($image->getSize() > 5 * 1024 * 1024 || !in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
@@ -628,10 +649,22 @@ final class AppController
                 } catch (FileException) {
                     return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le serveur n’a pas pu enregistrer l’image. Vérifiez les droits de public/uploads puis réessayez.']);
                 }
-                $path = '/uploads/'.$name;
+                $newImagePaths[] = '/uploads/'.$name;
             }
 
-            $this->pdo->prepare('UPDATE days SET message = ?, image_path = ? WHERE calendar_id = ? AND day_number = ?')->execute([$message, $path, $calendarId, $day]);
+            $this->pdo->beginTransaction();
+            try {
+                $this->pdo->prepare('UPDATE days SET message = ? WHERE calendar_id = ? AND day_number = ?')->execute([$message, $calendarId, $day]);
+                $insertImage = $this->pdo->prepare('INSERT INTO day_images (day_id, image_path, sort_order) VALUES (?, ?, ?)');
+                $imageOrder = count($entry['images']);
+                foreach ($newImagePaths as $newImagePath) {
+                    $insertImage->execute([$entry['id'], $newImagePath, $imageOrder++]);
+                }
+                $this->pdo->commit();
+            } catch (\Throwable $exception) {
+                if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                throw $exception;
+            }
 
             return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId, $request);
         }
@@ -787,6 +820,7 @@ final class AppController
             if (!$day || !$entry) {
                 return new Response('Cette case est vide.', 400);
             }
+            $entry['images'] = $this->dayImages($entry);
             if ($day === 25 && empty($calendar['include_day25'])) {
                 return new Response('Le cadeau du 25 décembre n’est pas activé.', 403);
             }
@@ -796,7 +830,7 @@ final class AppController
             if ($displayDay !== null && (int) $day > $displayDay) {
                 return new Response('Cette case n’est pas encore disponible.', 403);
             }
-            if ($entry['message'] === '' && $entry['image_path'] === '') {
+            if ($entry['message'] === '' && !$entry['images']) {
                 return new Response('Cette surprise est encore en préparation.', 400);
             }
             if ($countOpens) {
@@ -1149,9 +1183,29 @@ final class AppController
         $statement = $this->pdo->prepare("SELECT d.*, $openedColumn AS is_open FROM days d $join WHERE d.calendar_id = ?");
         $statement->execute([$calendarId]);
         $days = $statement->fetchAll();
+        foreach ($days as &$dayEntry) {
+            $dayEntry['images'] = $this->dayImages($dayEntry);
+        }
+        unset($dayEntry);
         shuffle($days);
 
         return $days;
+    }
+
+    /** @return list<string> */
+    private function dayImages(array $day): array
+    {
+        $paths = [];
+        if (!empty($day['image_path'])) {
+            $paths[] = (string) $day['image_path'];
+        }
+        $statement = $this->pdo->prepare('SELECT image_path FROM day_images WHERE day_id = ? ORDER BY sort_order, id');
+        $statement->execute([(int) $day['id']]);
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $path) {
+            if (is_string($path) && $path !== '') $paths[] = $path;
+        }
+
+        return $paths;
     }
 
     private function requireUser(Request $request): array|Response
