@@ -5,7 +5,9 @@ document.addEventListener('click', async (event) => {
     const day = Number(futureDoor.dataset.tooEarlyDay);
     const daysLeft = Number(futureDoor.dataset.daysLeft);
     const dayWord = daysLeft === 1 ? 'jour' : 'jours';
-    const message = 'Il reste ' + daysLeft + ' ' + dayWord + ' avant de pouvoir découvrir la case ' + day + ', le ' + day + ' décembre.';
+    const message = futureDoor.dataset.paymentRequired === '1'
+      ? 'Les 15 premières cases sont accessibles sans paiement. Pour découvrir la case ' + day + ', le paiement devra être disponible et la personne qui vous a offert le calendrier devra régler la commande.'
+      : 'Il reste ' + daysLeft + ' ' + dayWord + ' avant de pouvoir découvrir la case ' + day + ', le ' + day + ' décembre.';
     const modalElement = document.getElementById('tooEarlyModal');
     const messageElement = modalElement?.querySelector('[data-too-early-message]');
     if (messageElement) messageElement.textContent = message;
