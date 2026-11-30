@@ -1,7 +1,7 @@
 <a href="<?= $e($url('/tableau-de-bord')) ?>" class="link-love">← Retour à mes calendriers</a>
 <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mt-3 mb-4"><div><p class="eyebrow">Formule <?= $e(ucfirst($calendar['plan'])) ?></p><h1 class="h2 mb-1"><?= count($calendar['recipients']) > 1 ? 'Calendrier partagé' : 'Calendrier de '.$e($calendar['recipient_first_name'].' '.$calendar['recipient_last_name']) ?></h1><p class="text-secondary mb-0"><?= count($calendar['recipients']) ?> destinataire(s) · Les surprises sont communes aux personnes de ce calendrier.</p></div></div>
-<?php if (!empty($_GET['message'])): ?><div class="alert alert-warning"><?= $e($_GET['message']) ?></div><?php endif ?><?php if (!empty($_GET['recipient_added'])): ?><div class="alert alert-success">Destinataire ajouté. La commande est enregistrée ; le lien s’activera après paiement.</div><?php endif ?><?php if (!empty($_GET['invitation_sent'])): ?><div class="alert alert-success">Le courriel a été envoyé au destinataire.</div><?php endif ?>
-<?php if (!empty($_GET['invitation_scheduled'])): ?><div class="alert alert-success">Le courriel est programmé pour demain à 9 h, heure de Paris. Tu le retrouveras dans l&#39;administration.</div><?php endif ?>
+<?php if (!empty($_GET['message'])): ?><div class="alert alert-warning"><?= $e($_GET['message']) ?></div><?php endif ?><?php if (!empty($_GET['recipient_added'])): ?><div class="alert alert-success">Destinataire ajouté. La commande est enregistrée ; le lien s’activera après paiement.</div><?php endif ?><?php if (!empty($_GET['invitation_sent'])): ?><div class="alert alert-success">L’e-mail a été envoyé au destinataire.</div><?php endif ?>
+<?php if (!empty($_GET['invitation_scheduled'])): ?><div class="alert alert-success">L’e-mail est programmé pour demain à 9 h, heure de Paris. Tu le retrouveras dans l&#39;administration.</div><?php endif ?>
 <section class="form-card mb-4"><div class="d-flex flex-wrap justify-content-between align-items-start gap-3"><div><h2 class="h5 mb-1">Liens privés des destinataires</h2><p class="text-secondary mb-0">Chaque personne a son propre lien. Les cases et les surprises restent les mêmes pour tout le monde.</p></div><a class="btn btn-outline-love" href="<?= $e($url('/tableau-de-bord/calendrier/'.(int) $calendar['id'].'/destinataires/ajouter')) ?>">Ajouter un destinataire</a></div><div class="vstack gap-3 mt-3">
 <?php foreach ($calendar['recipients'] as $recipient): ?>
 <div class="recipient-share-item" data-copy-group>
@@ -9,18 +9,19 @@
   <div class="small text-secondary mb-2"><?= $e($recipient['email']) ?></div>
   <div class="input-group"><input class="form-control" data-share-link readonly value="<?= $e($recipient['share_link']) ?>" aria-label="Lien de <?= $e($recipient['first_name']) ?>"><button class="btn btn-outline-love" type="button" data-copy-link>Copier</button><a class="btn btn-love" href="<?= $e($recipient['share_link']) ?>">Voir l’aperçu</a></div><span class="small text-success" data-copy-status aria-live="polite"></span>
   <details class="mt-3 invitation-editor" data-ai-url="<?= $e($url('/tableau-de-bord/calendrier/'.(int) $calendar['id'].'/destinataires/correction-ia')) ?>">
-    <summary class="btn btn-outline-love">Préparer et envoyer le courriel</summary>
-    <form action="<?= $e($url('/tableau-de-bord/calendrier/'.(int) $calendar['id'].'/destinataires/'.(int) $recipient['id'].'/email')) ?>" method="post" class="mt-3">
+    <summary class="btn btn-outline-love">Préparer et/ou envoyer l’e-mail</summary>
+    <div class="invitation-editor-heading"><p class="eyebrow mb-1">E-mail au destinataire</p><h3 class="h5 mb-0">Personnaliser et choisir l&#39;envoi</h3></div>
+    <form action="<?= $e($url('/tableau-de-bord/calendrier/'.(int) $calendar['id'].'/destinataires/'.(int) $recipient['id'].'/email')) ?>" method="post" class="mt-3 invitation-email-form">
       <input type="hidden" name="_token" value="<?= $e($token) ?>">
+      <fieldset class="invitation-schedule mb-3"><legend class="h6">Quand envoyer cet e-mail ?</legend><div class="d-grid gap-2"><label class="choice-card"><input class="form-check-input" type="radio" name="delivery_option" value="now" checked><span><strong>Envoyer maintenant</strong></span></label><label class="choice-card"><input class="form-check-input" type="radio" name="delivery_option" value="tomorrow_9"><span><strong>Programmer pour demain matin &agrave; 9 h</strong><br><span class="small text-secondary">L&#39;invitation sera enregistr&eacute;e dans l&#39;administration et envoy&eacute;e &agrave; 9 h, heure de Paris.</span></span></label></div></fieldset>
       <label class="form-label" for="invitation-message-<?= (int) $recipient['id'] ?>">Votre message personnel <span class="text-secondary">(facultatif)</span></label>
       <textarea class="form-control" name="personal_message" id="invitation-message-<?= (int) $recipient['id'] ?>" rows="3" maxlength="2000" placeholder="Ajoutez quelques mots à votre destinataire…"></textarea>
       <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
         <?php if ($calendar['plan'] === 'pro'): ?><button class="btn btn-sm btn-outline-love" type="button" data-invitation-ai>Corriger avec l’IA · 1 boule</button><span class="small text-secondary">Crédits disponibles : <?= number_format($aiEmailBalance / 100, 2, ',', ' ') ?> €</span><?php else: ?><span class="small text-secondary">La correction IA du message est disponible avec la formule Pro.</span><?php endif ?>
         <span class="small" data-invitation-status role="status" aria-live="polite"></span>
       </div>
-      <fieldset class="mt-3"><legend class="form-label">Quand envoyer ce courriel ?</legend><div class="d-flex flex-column gap-2"><label class="choice-card"><input class="form-check-input" type="radio" name="delivery_option" value="now" checked><span><strong>Envoyer maintenant</strong></span></label><label class="choice-card"><input class="form-check-input" type="radio" name="delivery_option" value="tomorrow_9"><span><strong>Programmer pour demain à 9 h</strong><br><span class="small text-secondary">L’invitation sera conservée et envoyée à 9 h, heure de Paris.</span></span></label></div></fieldset>
-      <div class="border rounded-3 p-3 mt-3 bg-light" aria-label="Aperçu du courriel">
-        <div class="small text-secondary mb-2">APERÇU DU COURRIEL</div><div style="max-width:560px;margin:auto;background:white;padding:22px;border-radius:12px">
+      <div class="border rounded-3 p-3 mt-3 bg-light" aria-label="Aperçu de l’e-mail">
+        <div class="small text-secondary mb-2">APERÇU DE L’E-MAIL</div><div style="max-width:560px;margin:auto;background:white;padding:22px;border-radius:12px">
           <div style="background:#9e3447;color:white;padding:12px 16px;border-radius:8px;font-weight:700">SurpriCase</div>
           <h3 class="h5 mt-3">Un calendrier vous attend !</h3>
           <p>Bonjour <?= $e($recipient['first_name']) ?>,</p>
@@ -32,7 +33,7 @@
           <p>À bientôt,<br><strong>L’équipe SurpriCase</strong></p>
         </div>
       </div>
-      <button class="btn btn-love mt-3" type="submit" data-invitation-submit data-name="<?= $e($recipient['first_name']) ?>">Envoyer le courriel à <?= $e($recipient['first_name']) ?></button>
+      <button class="btn btn-love mt-3" type="submit" data-invitation-submit data-name="<?= $e($recipient['first_name']) ?>">Envoyer l’e-mail à <?= $e($recipient['first_name']) ?></button>
     </form>
   </details>
 </div>
@@ -43,7 +44,7 @@ document.querySelectorAll('.invitation-editor').forEach((editor) => {
   const form = editor.querySelector('form');
   const message = form.querySelector('textarea');
   const submitButton = form.querySelector('[data-invitation-submit]');
-  form.querySelectorAll('[name=delivery_option]').forEach((choice) => choice.addEventListener('change', () => { submitButton.textContent = choice.value === 'tomorrow_9' ? 'Programmer pour demain à 9 h' : 'Envoyer le courriel à ' + submitButton.dataset.name; }));
+  form.querySelectorAll('[name=delivery_option]').forEach((choice) => choice.addEventListener('change', () => { submitButton.textContent = choice.value === 'tomorrow_9' ? 'Programmer pour demain à 9 h' : 'Envoyer l’e-mail à ' + submitButton.dataset.name; }));
   const preview = editor.querySelector('[data-invitation-preview-message]');
   const status = editor.querySelector('[data-invitation-status]');
   message.addEventListener('input', () => { preview.textContent = message.value; });
