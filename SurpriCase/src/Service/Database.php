@@ -65,6 +65,20 @@ final class Database
                 INDEX idx_calendars_user (user_id),
                 CONSTRAINT fk_calendars_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS calendar_recipients (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                calendar_id INT UNSIGNED NOT NULL,
+                order_item_id BIGINT UNSIGNED NULL,
+                first_name VARCHAR(120) NOT NULL,
+                last_name VARCHAR(120) NOT NULL,
+                email VARCHAR(254) NOT NULL,
+                token CHAR(48) CHARACTER SET ascii NOT NULL UNIQUE,
+                is_primary TINYINT(1) NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_calendar_recipient_calendar (calendar_id),
+                INDEX idx_calendar_recipient_order_item (order_item_id),
+                CONSTRAINT fk_calendar_recipient_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS days (
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 calendar_id INT UNSIGNED NOT NULL,
@@ -73,6 +87,34 @@ final class Database
                 image_path VARCHAR(255) NOT NULL DEFAULT '',
                 UNIQUE KEY uniq_calendar_day (calendar_id, day_number),
                 CONSTRAINT fk_days_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS ai_credit_accounts (
+                user_id INT UNSIGNED NOT NULL PRIMARY KEY,
+                balance_cents BIGINT NOT NULL DEFAULT 0,
+                initial_grant_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT fk_ai_credits_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS ai_credit_transactions (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                amount_cents BIGINT NOT NULL,
+                event_type VARCHAR(32) NOT NULL,
+                feature VARCHAR(40) NOT NULL,
+                calendar_id INT UNSIGNED NULL,
+                model VARCHAR(100) NULL,
+                provider_request_id VARCHAR(190) NULL,
+                input_tokens INT UNSIGNED NULL,
+                output_tokens INT UNSIGNED NULL,
+                estimated_cost_usd_micros BIGINT UNSIGNED NULL,
+                details JSON NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_ai_credit_user_created (user_id, created_at),
+                UNIQUE KEY uniq_ai_provider_request (provider_request_id),
+                UNIQUE KEY uniq_ai_calendar_grant (user_id, calendar_id, event_type, feature),
+                CONSTRAINT fk_ai_transaction_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_ai_transaction_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS opened_days (
                 calendar_id INT UNSIGNED NOT NULL,
@@ -335,6 +377,10 @@ final class Database
         foreach ($schema as $statement) {
             $this->pdo->exec($statement);
         }
+
+        $this->ensureColumn('calendar_recipients', 'order_item_id', 'BIGINT UNSIGNED NULL');
+        $this->pdo->exec('UPDATE calendar_recipients cr JOIN calendars c ON c.id = cr.calendar_id SET cr.order_item_id = c.order_item_id WHERE cr.order_item_id IS NULL');
+        $this->pdo->exec('INSERT IGNORE INTO calendar_recipients (calendar_id, order_item_id, first_name, last_name, email, token, is_primary) SELECT id, order_item_id, recipient_first_name, recipient_last_name, recipient_email, token, 1 FROM calendars');
 
         $this->pdo->exec("INSERT IGNORE INTO seller_profiles (id, legal_name) VALUES (1, '')");
 
