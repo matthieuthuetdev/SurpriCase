@@ -79,6 +79,25 @@ final class Database
                 INDEX idx_calendar_recipient_order_item (order_item_id),
                 CONSTRAINT fk_calendar_recipient_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS scheduled_calendar_invitations (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                calendar_id INT UNSIGNED NOT NULL,
+                recipient_id INT UNSIGNED NOT NULL,
+                recipient_email VARCHAR(254) NOT NULL,
+                recipient_first_name VARCHAR(120) NOT NULL,
+                owner_name VARCHAR(241) NOT NULL,
+                calendar_url VARCHAR(1000) NOT NULL,
+                personal_message TEXT NOT NULL,
+                scheduled_at DATETIME NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'queued',
+                error_message VARCHAR(500) NULL,
+                sent_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_scheduled_invitation_status_time (status, scheduled_at),
+                INDEX idx_scheduled_invitation_recipient (recipient_id, status),
+                CONSTRAINT fk_scheduled_invitation_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE,
+                CONSTRAINT fk_scheduled_invitation_recipient FOREIGN KEY (recipient_id) REFERENCES calendar_recipients(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS days (
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 calendar_id INT UNSIGNED NOT NULL,

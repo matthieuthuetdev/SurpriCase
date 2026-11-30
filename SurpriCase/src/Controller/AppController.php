@@ -7,6 +7,7 @@ use App\Service\AiCreditService;
 use App\Service\Mailer;
 use App\Service\MailerException;
 use App\Service\OpenAiService;
+use App\Service\ScheduledInvitationService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -24,7 +25,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -217,6 +218,7 @@ final class AppController
         if ($request->query->get('result') === 'draft') $notice = 'Brouillon enregistré dans la base de données.';
         if ($request->query->get('result') === 'empty') $notice = 'Newsletter enregistrée. Aucun abonné actif ne la recevra pour le moment.';
         if ($request->query->has('sent')) $notice = sprintf('Envoi terminé : %d courriel(s) envoyé(s), %d échec(s).', (int) $request->query->get('sent'), (int) $request->query->get('failed', 0));
+        if ($request->query->has('invitations_sent')) $notice = sprintf("Envoi termin\u{00e9} : %d invitation(s) envoy\u{00e9}e(s), %d\u{00a0}\u{00e9}chec(s).", (int) $request->query->get('invitations_sent'), (int) $request->query->get('invitations_failed', 0));
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
             $subject = trim((string) $request->request->get('subject'));
@@ -318,6 +320,8 @@ final class AppController
         ];
         $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
         $campaigns = $this->pdo->query('SELECT id, subject, status, recipient_count, sent_count, failed_count, created_at, sent_at FROM newsletter_campaigns ORDER BY id DESC LIMIT 30')->fetchAll();
+        $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
+        $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
         if (!$request->isMethod('POST') && $draftSubject === '') {
@@ -335,6 +339,8 @@ final class AppController
             'stats' => $stats,
             'planStats' => $planStats,
             'campaigns' => $campaigns,
+            'scheduledInvitations' => $scheduledInvitations,
+            'queuedInvitationCount' => $queuedInvitationCount,
             'draftSubject' => $draftSubject,
             'draftMessage' => $draftMessage,
             'aiPrompt' => $aiPrompt,
@@ -343,6 +349,19 @@ final class AppController
             'aiCostEstimateUsdMicros' => $aiCostEstimateUsdMicros,
             'maintenanceResult' => $maintenanceResult ? $maintenanceResult[array_key_last($maintenanceResult)] : null,
         ]);
+    }
+
+    #[Route('/administration/invitations-programmees/envoyer', name: 'admin_send_scheduled_invitations', methods: ['POST'])]
+    public function sendScheduledInvitations(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+        $this->checkCsrf($request);
+
+        $result = $this->scheduledInvitations->sendQueued(true);
+
+        return $this->redirect('/administration/newsletter?invitations_sent='.$result['sent'].'&invitations_failed='.$result['failed'], $request);
     }
 
     #[Route('/administration/maintenance/mise-a-jour', name: 'admin_update_application', methods: ['POST'])]
@@ -535,6 +554,26 @@ final class AppController
         }
         $link = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/'.$recipient['token'];
         $ownerName = trim((string) $user['first_name'].' '.(string) $user['last_name']);
+        $deliveryOption = (string) $request->request->get('delivery_option', 'now');
+        if ($deliveryOption === 'tomorrow_9') {
+            $scheduledAt = (new \DateTimeImmutable('tomorrow', new \DateTimeZone('Europe/Paris')))->setTime(9, 0);
+            $pending = $this->pdo->prepare("SELECT id FROM scheduled_calendar_invitations WHERE recipient_id = ? AND status = 'queued' ORDER BY id DESC LIMIT 1");
+            $pending->execute([$recipientId]);
+            $pendingId = (int) ($pending->fetchColumn() ?: 0);
+            $invitationData = [$recipient['email'], $recipient['first_name'], $ownerName !== '' ? $ownerName : 'Une personne qui vous aime', $link, $message, $scheduledAt->format('Y-m-d H:i:s')];
+            if ($pendingId > 0) {
+                $this->pdo->prepare('UPDATE scheduled_calendar_invitations SET recipient_email = ?, recipient_first_name = ?, owner_name = ?, calendar_url = ?, personal_message = ?, scheduled_at = ?, error_message = NULL WHERE id = ?')
+                    ->execute([...$invitationData, $pendingId]);
+            } else {
+                $this->pdo->prepare('INSERT INTO scheduled_calendar_invitations (calendar_id, recipient_id, recipient_email, recipient_first_name, owner_name, calendar_url, personal_message, scheduled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$calendarId, $recipientId, ...$invitationData]);
+            }
+
+            return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?invitation_scheduled=1', $request);
+        }
+        if ($deliveryOption !== 'now') {
+            return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?message='.rawurlencode('Choisissez un mode d’envoi valide.'), $request);
+        }
         try {
             $this->mailer->sendCalendarInvitation($recipient['email'], $recipient['first_name'], $ownerName !== '' ? $ownerName : 'Une personne qui vous aime', $link, $message);
         } catch (MailerException $exception) {
