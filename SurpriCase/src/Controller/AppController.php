@@ -492,6 +492,56 @@ final class AppController
         return $this->page($request, 'calendar_dashboard', ['user' => $user, 'calendar' => $calendar, 'days' => $days, 'aiEmailBalance' => $aiEmailBalance]);
     }
 
+    #[Route('/calendriers-recus', name: 'received_calendars', methods: ['GET'])]
+    public function receivedCalendars(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+
+        $statement = $this->pdo->prepare("SELECT rc.status, rc.personal_message, rc.created_at, rc.accepted_at, cr.first_name AS recipient_first_name, cr.last_name AS recipient_last_name, cr.token, c.id AS calendar_id, c.plan, c.include_day25, owner.first_name AS owner_first, owner.last_name AS owner_last, o.payment_status FROM received_calendars rc JOIN calendar_recipients cr ON cr.id = rc.recipient_id JOIN calendars c ON c.id = cr.calendar_id JOIN users owner ON owner.id = c.user_id LEFT JOIN order_items oi ON oi.id = cr.order_item_id LEFT JOIN orders o ON o.id = oi.order_id WHERE rc.user_id = ? ORDER BY CASE WHEN rc.status = 'pending' THEN 0 ELSE 1 END, rc.created_at DESC");
+        $statement->execute([(int) $user['id']]);
+        $calendars = $statement->fetchAll();
+        $base = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/';
+        foreach ($calendars as &$calendar) $calendar['share_link'] = $base.$calendar['token'];
+        unset($calendar);
+
+        return $this->page($request, 'received_calendars', ['user' => $user, 'receivedCalendars' => $calendars]);
+    }
+
+    #[Route('/calendriers-recus/{token}/ajouter', name: 'received_calendar_claim', requirements: ['token' => '[a-f0-9]{48}'], methods: ['POST'])]
+    public function claimReceivedCalendar(string $token, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+
+        $statement = $this->pdo->prepare('SELECT cr.id AS recipient_id, cr.email FROM calendar_recipients cr WHERE cr.token = ?');
+        $statement->execute([$token]);
+        $recipient = $statement->fetch();
+        if (!$recipient || mb_strtolower((string) $recipient['email']) !== mb_strtolower((string) $user['email'])) {
+            return new Response('Ce calendrier ne correspond pas à l’adresse e-mail de votre compte.', 403);
+        }
+
+        $existing = $this->pdo->prepare('SELECT user_id FROM received_calendars WHERE recipient_id = ?');
+        $existing->execute([(int) $recipient['recipient_id']]);
+        $linkedUserId = $existing->fetchColumn();
+        if ($linkedUserId !== false && (int) $linkedUserId !== (int) $user['id']) {
+            return new Response('Ce calendrier est déjà associé à un autre compte.', 409);
+        }
+        if ($linkedUserId === false) {
+            $this->pdo->prepare("INSERT INTO received_calendars (recipient_id, user_id, personal_message, status, accepted_at) VALUES (?, ?, '', 'accepted', CURRENT_TIMESTAMP)")
+                ->execute([(int) $recipient['recipient_id'], (int) $user['id']]);
+        } else {
+            $this->pdo->prepare("UPDATE received_calendars SET status = 'accepted', accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP) WHERE recipient_id = ? AND user_id = ?")
+                ->execute([(int) $recipient['recipient_id'], (int) $user['id']]);
+        }
+
+        $returnTo = (string) $request->request->get('return_to', 'list');
+        return $returnTo === 'calendar'
+            ? $this->redirect('/cadeau/'.$token.'?ajoute=1', $request)
+            : $this->redirect('/calendriers-recus?ajoute=1', $request);
+    }
+
     #[Route('/tableau-de-bord/calendrier/{calendarId}/destinataires/ajouter', name: 'calendar_add_recipient_form', requirements: ['calendarId' => '\\d+'], methods: ['GET'])]
     public function addCalendarRecipientForm(int $calendarId, Request $request): Response
     {
@@ -566,7 +616,7 @@ final class AppController
         $calendar = $this->ownedCalendar($calendarId, (int) $user['id']);
         if (!$calendar) return new Response('Calendrier introuvable.', 404);
 
-        $statement = $this->pdo->prepare('SELECT cr.first_name, cr.last_name, cr.email, cr.token, o.payment_status FROM calendar_recipients cr LEFT JOIN order_items oi ON oi.id = cr.order_item_id LEFT JOIN orders o ON o.id = oi.order_id WHERE cr.id = ? AND cr.calendar_id = ?');
+        $statement = $this->pdo->prepare('SELECT cr.first_name, cr.last_name, cr.email, cr.token, o.payment_status, recipient_user.id AS recipient_user_id FROM calendar_recipients cr LEFT JOIN order_items oi ON oi.id = cr.order_item_id LEFT JOIN orders o ON o.id = oi.order_id LEFT JOIN users recipient_user ON recipient_user.email = cr.email WHERE cr.id = ? AND cr.calendar_id = ?');
         $statement->execute([$recipientId, $calendarId]);
         $recipient = $statement->fetch();
         if (!$recipient) return new Response('Destinataire introuvable.', 404);
@@ -577,6 +627,27 @@ final class AppController
         $link = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/'.$recipient['token'];
         $ownerName = trim((string) $user['first_name'].' '.(string) $user['last_name']);
         $deliveryOption = (string) $request->request->get('delivery_option', 'now');
+        if ($deliveryOption === 'in_app') {
+            if (empty($recipient['recipient_user_id'])) {
+                return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?message='.rawurlencode('Aucun compte SurpriCase ne correspond à cette adresse e-mail.'), $request);
+            }
+            $recipientUserId = (int) $recipient['recipient_user_id'];
+            $existing = $this->pdo->prepare('SELECT user_id FROM received_calendars WHERE recipient_id = ?');
+            $existing->execute([$recipientId]);
+            $linkedUserId = $existing->fetchColumn();
+            if ($linkedUserId !== false && (int) $linkedUserId !== $recipientUserId) {
+                return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?message='.rawurlencode('Ce destinataire est déjà associé à un autre compte.'), $request);
+            }
+            if ($linkedUserId === false) {
+                $this->pdo->prepare("INSERT INTO received_calendars (recipient_id, user_id, personal_message, status) VALUES (?, ?, ?, 'pending')")
+                    ->execute([$recipientId, $recipientUserId, $message]);
+            } else {
+                $this->pdo->prepare('UPDATE received_calendars SET personal_message = ? WHERE recipient_id = ? AND user_id = ?')
+                    ->execute([$message, $recipientId, $recipientUserId]);
+            }
+
+            return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId.'?invitation_added_to_account=1', $request);
+        }
         if ($deliveryOption === 'tomorrow_9') {
             $scheduledAt = (new \DateTimeImmutable('tomorrow', new \DateTimeZone('Europe/Paris')))->setTime(9, 0);
             $pending = $this->pdo->prepare("SELECT id FROM scheduled_calendar_invitations WHERE recipient_id = ? AND status = 'queued' ORDER BY id DESC LIMIT 1");
@@ -870,8 +941,8 @@ final class AppController
     #[Route('/cadeau/{token}', name: 'recipient', requirements: ['token' => '[a-f0-9]{48}'], methods: ['GET', 'POST'])]
     public function recipient(string $token, Request $request): Response
     {
-        $statement = $this->pdo->prepare('SELECT c.*, COALESCE(cr.first_name, c.recipient_first_name) AS recipient_first_name, COALESCE(cr.last_name, c.recipient_last_name) AS recipient_last_name, COALESCE(cr.email, c.recipient_email) AS recipient_email, COALESCE(cr.order_item_id, c.order_item_id) AS recipient_order_item_id, u.first_name AS owner_first, o.payment_status AS order_payment_status FROM calendars c JOIN users u ON u.id = c.user_id LEFT JOIN calendar_recipients cr ON cr.calendar_id = c.id AND cr.token = ? LEFT JOIN order_items oi ON oi.id = COALESCE(cr.order_item_id, c.order_item_id) LEFT JOIN orders o ON o.id = oi.order_id WHERE c.token = ? OR cr.token = ? LIMIT 1');
-        $statement->execute([$token, $token, $token]);
+        $statement = $this->pdo->prepare('SELECT c.*, cr.id AS recipient_id, cr.token AS recipient_token, COALESCE(cr.first_name, c.recipient_first_name) AS recipient_first_name, COALESCE(cr.last_name, c.recipient_last_name) AS recipient_last_name, COALESCE(cr.email, c.recipient_email) AS recipient_email, COALESCE(cr.order_item_id, c.order_item_id) AS recipient_order_item_id, u.first_name AS owner_first, o.payment_status AS order_payment_status FROM calendars c JOIN users u ON u.id = c.user_id LEFT JOIN calendar_recipients cr ON cr.calendar_id = c.id AND (cr.token = ? OR (c.token = ? AND cr.is_primary = 1)) LEFT JOIN order_items oi ON oi.id = COALESCE(cr.order_item_id, c.order_item_id) LEFT JOIN orders o ON o.id = oi.order_id WHERE c.token = ? OR cr.token = ? LIMIT 1');
+        $statement->execute([$token, $token, $token, $token]);
         $calendar = $statement->fetch();
         if (!$calendar) {
             return new Response('Ce calendrier est introuvable.', 404);
@@ -881,6 +952,18 @@ final class AppController
         $isCreator = $sessionUserId && (int) $sessionUserId === (int) $calendar['user_id'];
         $paymentPending = $calendar['recipient_order_item_id'] !== null && $calendar['order_payment_status'] !== 'paid';
         $limitedUnpaidAccess = $paymentPending && !$isCreator;
+        $offerToAddReceived = false;
+        $receivedCalendarStatus = null;
+        if ($sessionUserId && !empty($calendar['recipient_id']) && filter_var($calendar['recipient_email'], FILTER_VALIDATE_EMAIL)) {
+            $account = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+            $account->execute([$sessionUserId]);
+            if (mb_strtolower((string) $account->fetchColumn()) === mb_strtolower((string) $calendar['recipient_email'])) {
+                $received = $this->pdo->prepare('SELECT status FROM received_calendars WHERE recipient_id = ? AND user_id = ?');
+                $received->execute([(int) $calendar['recipient_id'], $sessionUserId]);
+                $receivedCalendarStatus = $received->fetchColumn();
+                $offerToAddReceived = $receivedCalendarStatus !== 'accepted';
+            }
+        }
 
         $actualDay = $this->currentAdventDay();
         $displayDay = $actualDay;
@@ -924,6 +1007,8 @@ final class AppController
                 'displayDay' => $displayDay,
                 'daysUntilAvailable' => $daysUntilAvailable,
                 'paymentPending' => $limitedUnpaidAccess,
+                'offerToAddReceived' => $offerToAddReceived,
+                'receivedCalendarStatus' => $receivedCalendarStatus,
                 'opened' => $day,
                 'openedEntry' => $entry,
             ]);
@@ -936,6 +1021,8 @@ final class AppController
             'displayDay' => $displayDay,
             'daysUntilAvailable' => $daysUntilAvailable,
             'paymentPending' => $limitedUnpaidAccess,
+            'offerToAddReceived' => $offerToAddReceived,
+            'receivedCalendarStatus' => $receivedCalendarStatus,
         ]);
     }
 
@@ -1192,7 +1279,7 @@ final class AppController
 
     private function recipientLinks(int $calendarId, Request $request): array
     {
-        $statement = $this->pdo->prepare('SELECT cr.id, cr.first_name, cr.last_name, cr.email, cr.token, cr.is_primary, o.payment_status FROM calendar_recipients cr LEFT JOIN order_items oi ON oi.id = cr.order_item_id LEFT JOIN orders o ON o.id = oi.order_id WHERE cr.calendar_id = ? ORDER BY cr.is_primary DESC, cr.id ASC');
+        $statement = $this->pdo->prepare('SELECT cr.id, cr.first_name, cr.last_name, cr.email, cr.token, cr.is_primary, o.payment_status, recipient_user.id AS account_user_id FROM calendar_recipients cr LEFT JOIN order_items oi ON oi.id = cr.order_item_id LEFT JOIN orders o ON o.id = oi.order_id LEFT JOIN users recipient_user ON recipient_user.email = cr.email WHERE cr.calendar_id = ? ORDER BY cr.is_primary DESC, cr.id ASC');
         $statement->execute([$calendarId]);
         $base = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/cadeau/';
         $recipients = $statement->fetchAll();

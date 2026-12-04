@@ -21,6 +21,7 @@
         <li class="nav-item"><a class="nav-link" href="<?= $e($url('/')) ?>">Accueil</a></li>
         <?php if ($loggedIn): ?>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/tableau-de-bord')) ?>">Mes calendriers</a></li>
+          <li class="nav-item"><a class="nav-link" href="<?= $e($url('/calendriers-recus')) ?>">Mes calendriers reçus</a></li>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/mon-compte')) ?>">Mon compte</a></li>
           <?php if ($layoutIsNewsletterAdmin): ?><li class="nav-item"><a class="nav-link" href="<?= $e($url('/administration/newsletter')) ?>">Administration</a></li><?php endif ?>
           <li class="nav-item"><a class="nav-link" href="<?= $e($url('/offres')) ?>">Acheter un calendrier</a></li>

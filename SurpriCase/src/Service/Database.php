@@ -168,6 +168,17 @@ final class Database
                 INDEX idx_remember_tokens_user_expiry (user_id, expires_at),
                 CONSTRAINT fk_remember_tokens_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS received_calendars (
+                recipient_id INT UNSIGNED NOT NULL PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                personal_message TEXT NOT NULL,
+                status ENUM('pending','accepted') NOT NULL DEFAULT 'pending',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                accepted_at DATETIME NULL,
+                INDEX idx_received_calendars_user_status (user_id, status, created_at),
+                CONSTRAINT fk_received_calendars_recipient FOREIGN KEY (recipient_id) REFERENCES calendar_recipients(id) ON DELETE CASCADE,
+                CONSTRAINT fk_received_calendars_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS login_code_rate_limits (
                 bucket_hash CHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
                 window_started_at BIGINT UNSIGNED NOT NULL,
