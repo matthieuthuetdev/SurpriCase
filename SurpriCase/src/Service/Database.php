@@ -159,6 +159,15 @@ final class Database
                 first_name VARCHAR(120) NOT NULL DEFAULT '',
                 last_name VARCHAR(120) NOT NULL DEFAULT ''
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS remember_tokens (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                token_hash CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+                expires_at BIGINT UNSIGNED NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_remember_tokens_user_expiry (user_id, expires_at),
+                CONSTRAINT fk_remember_tokens_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS login_code_rate_limits (
                 bucket_hash CHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
                 window_started_at BIGINT UNSIGNED NOT NULL,

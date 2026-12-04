@@ -11,6 +11,7 @@ use App\Service\ScheduledInvitationService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -18,6 +19,8 @@ use Symfony\Component\Routing\Attribute\Route;
 final class AppController
 {
     private PDO $pdo;
+    private const REMEMBER_COOKIE = 'surpricase_remember';
+    private const REMEMBER_DURATION = 432000;
 
     private const PLANS = [
         'leger' => ['name' => 'Léger', 'price' => 3.99, 'price_cents' => 399, 'text' => true, 'image' => false, 'ai' => false],
@@ -80,6 +83,10 @@ final class AppController
         $email = mb_strtolower(trim((string) $request->request->get('email')));
         $code = trim((string) $request->request->get('code'));
         if ($code !== '') {
+            $pendingRemember = $request->getSession()->get('pending_login_remember');
+            $rememberMe = is_array($pendingRemember)
+                && ($pendingRemember['email'] ?? null) === $email
+                && !empty($pendingRemember['remember']);
             $statement = $this->pdo->prepare('SELECT * FROM login_codes WHERE email = ?');
             $statement->execute([$email]);
             $pending = $statement->fetch();
@@ -108,30 +115,41 @@ final class AppController
             }
 
             $this->pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$email]);
-            $request->getSession()->migrate(true);
-            $request->getSession()->set('user_id', (int) $user['id']);
+            $session = $request->getSession();
+            $session->remove('pending_login_remember');
+            $session->migrate(true);
+            $session->set('user_id', (int) $user['id']);
+            $response = $this->redirect('/tableau-de-bord', $request);
+            $this->setRememberLogin($request, $response, (int) $user['id'], $rememberMe);
 
-            return $this->redirect('/tableau-de-bord', $request);
+            return $response;
         }
 
+        $rememberMe = $request->request->getBoolean('remember_me');
+        $request->getSession()->remove('pending_login_remember');
         if (filter_var($email, FILTER_VALIDATE_EMAIL) && $this->findUser($email)) {
+            $request->getSession()->set('pending_login_remember', ['email' => $email, 'remember' => $rememberMe]);
             try {
                 $this->issueCode($email, '', '', false, $request->getClientIp() ?? '');
             } catch (MailerException $exception) {
-                return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'error' => $exception->getMessage()]);
+                $request->getSession()->remove('pending_login_remember');
+                return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'rememberMe' => $rememberMe, 'error' => $exception->getMessage()]);
             }
         }
 
-        return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'sent' => true, 'notice' => 'Si un compte existe, un code a été envoyé.']);
+        return $this->page($request, 'auth', ['mode' => 'login', 'email' => $email, 'sent' => true, 'rememberMe' => $rememberMe, 'notice' => 'Si un compte existe, un code a été envoyé.']);
     }
 
     #[Route('/deconnexion', name: 'logout', methods: ['POST'])]
     public function logout(Request $request): Response
     {
         $this->checkCsrf($request);
+        $this->revokeRememberToken((string) $request->cookies->get(self::REMEMBER_COOKIE, ''));
         $request->getSession()->invalidate();
+        $response = $this->redirect('/', $request);
+        $this->expireRememberCookie($request, $response);
 
-        return $this->redirect('/', $request);
+        return $response;
     }
 
     #[Route('/tableau-de-bord', name: 'dashboard')]
@@ -859,7 +877,7 @@ final class AppController
             return new Response('Ce calendrier est introuvable.', 404);
         }
 
-        $sessionUserId = $request->getSession()->get('user_id');
+        $sessionUserId = $this->currentUserId($request);
         $isCreator = $sessionUserId && (int) $sessionUserId === (int) $calendar['user_id'];
         $paymentPending = $calendar['recipient_order_item_id'] !== null && $calendar['order_payment_status'] !== 'paid';
         $limitedUnpaidAccess = $paymentPending && !$isCreator;
@@ -1045,7 +1063,7 @@ final class AppController
     {
         if (!$request->isMethod('POST')) return $this->redirect('/', $request);
         $this->checkCsrf($request);
-        $userId = $request->getSession()->get('user_id');
+        $userId = $this->currentUserId($request);
         if ($userId) {
             $statement = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
             $statement->execute([$userId]);
@@ -1271,14 +1289,98 @@ final class AppController
 
     private function requireUser(Request $request): array|Response
     {
-        $id = $request->getSession()->get('user_id');
+        $id = $this->currentUserId($request);
         if (!$id) {
-            return $this->redirect('/connexion', $request);
+            $response = $this->redirect('/connexion', $request);
+            $this->expireRememberCookie($request, $response);
+            return $response;
         }
         $statement = $this->pdo->prepare('SELECT * FROM users WHERE id = ?');
         $statement->execute([$id]);
 
-        return $statement->fetch() ?: $this->redirect('/connexion', $request);
+        $user = $statement->fetch();
+        if ($user) return $user;
+        $response = $this->redirect('/connexion', $request);
+        $this->expireRememberCookie($request, $response);
+        return $response;
+    }
+
+    private function currentUserId(Request $request): ?int
+    {
+        $session = $request->getSession();
+        $id = $session->get('user_id');
+        $rememberExpiresAt = $session->get('remember_auth_expires_at');
+        if ($id && $rememberExpiresAt !== null && (int) $rememberExpiresAt <= time()) {
+            $session->remove('user_id');
+            $session->remove('remember_auth_expires_at');
+            $session->migrate(true);
+            $id = null;
+        }
+        if ($id) return (int) $id;
+
+        $token = (string) $request->cookies->get(self::REMEMBER_COOKIE, '');
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) return null;
+        $statement = $this->pdo->prepare('SELECT user_id, expires_at FROM remember_tokens WHERE token_hash = ? AND expires_at > ?');
+        $statement->execute([hash('sha256', $token), time()]);
+        $rememberToken = $statement->fetch();
+        if (!$rememberToken) return null;
+
+        $session->migrate(true);
+        $session->set('user_id', (int) $rememberToken['user_id']);
+        $session->set('remember_auth_expires_at', (int) $rememberToken['expires_at']);
+
+        return (int) $rememberToken['user_id'];
+    }
+
+    private function setRememberLogin(Request $request, Response $response, int $userId, bool $remember): void
+    {
+        $this->revokeRememberToken((string) $request->cookies->get(self::REMEMBER_COOKIE, ''));
+        $session = $request->getSession();
+        if (!$remember) {
+            $session->remove('remember_auth_expires_at');
+            $this->expireRememberCookie($request, $response);
+            return;
+        }
+
+        $now = time();
+        $expiresAt = $now + self::REMEMBER_DURATION;
+        $this->pdo->prepare('DELETE FROM remember_tokens WHERE expires_at <= ?')->execute([$now]);
+        $token = bin2hex(random_bytes(32));
+        $this->pdo->prepare('INSERT INTO remember_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
+            ->execute([$userId, hash('sha256', $token), $expiresAt]);
+        $session->set('remember_auth_expires_at', $expiresAt);
+        $response->headers->setCookie(new Cookie(
+            self::REMEMBER_COOKIE,
+            $token,
+            $expiresAt,
+            $request->getBasePath() ?: '/',
+            null,
+            $request->isSecure(),
+            true,
+            false,
+            Cookie::SAMESITE_LAX,
+        ));
+    }
+
+    private function revokeRememberToken(string $token): void
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) return;
+        $this->pdo->prepare('DELETE FROM remember_tokens WHERE token_hash = ?')->execute([hash('sha256', $token)]);
+    }
+
+    private function expireRememberCookie(Request $request, Response $response): void
+    {
+        $response->headers->setCookie(new Cookie(
+            self::REMEMBER_COOKIE,
+            '',
+            time() - 3600,
+            $request->getBasePath() ?: '/',
+            null,
+            $request->isSecure(),
+            true,
+            false,
+            Cookie::SAMESITE_LAX,
+        ));
     }
 
     private function readQuantities(Request $request): array
@@ -1389,13 +1491,14 @@ final class AppController
             $token = bin2hex(random_bytes(32));
             $request->getSession()->set('csrf_token', $token);
         }
-        $loggedIn = (bool) $request->getSession()->get('user_id');
+        $currentUserId = $this->currentUserId($request);
+        $loggedIn = $currentUserId !== null;
         $layoutEmail = '';
         $layoutNewsletterSubscribed = false;
         $layoutIsNewsletterAdmin = false;
         if ($loggedIn) {
             $statement = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
-            $statement->execute([$request->getSession()->get('user_id')]);
+            $statement->execute([$currentUserId]);
             $layoutEmail = (string) $statement->fetchColumn();
             if ($layoutEmail !== '') {
                 $layoutIsNewsletterAdmin = $this->isNewsletterAdmin(['email' => $layoutEmail]);

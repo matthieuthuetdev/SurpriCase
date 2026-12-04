@@ -18,6 +18,7 @@
       <div><label class="form-label" for="code">Code à 6 chiffres</label><input class="form-control" id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></div>
     <?php else: ?>
       <div><label class="form-label" for="email">Adresse e-mail</label><input class="form-control" id="email" type="email" name="email" value="<?= $e($email ?? '') ?>" autocomplete="email" required></div>
+      <?php if (!$register): ?><div class="form-check"><input class="form-check-input" type="checkbox" id="remember-me" name="remember_me" value="1" <?= !empty($rememberMe) ? 'checked' : '' ?>><label class="form-check-label" for="remember-me">Rester connecté à mon compte pendant 5 jours</label></div><?php endif ?>
     <?php endif ?>
     <button class="btn btn-love w-100" type="submit"><?= !empty($sent) ? 'Valider le code' : ($register ? 'Recevoir mon code' : 'M’envoyer un code') ?></button>
   </form>
