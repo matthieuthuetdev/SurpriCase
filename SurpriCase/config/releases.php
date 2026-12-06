@@ -1,0 +1,46 @@
+<?php
+
+/**
+ * Public release history. Update this file and create a matching annotated Git tag
+ * whenever a change is published.
+ */
+return [
+    'current' => '1.5.0',
+    'releases' => [
+        [
+            'version' => '1.5.0',
+            'date' => '2026-12-06',
+            'summary' => 'Ajout de la version visible dans le pied de page et du journal des modifications.',
+        ],
+        [
+            'version' => '1.4.0',
+            'date' => '2026-12-06',
+            'summary' => 'Préparation du paiement Stripe en mode test et correction de l’ajout de photos dans les cases.',
+        ],
+        [
+            'version' => '1.3.0',
+            'date' => '2026-12-04',
+            'summary' => 'Ajout de la connexion persistante pendant cinq jours et de l’espace des calendriers reçus.',
+        ],
+        [
+            'version' => '1.2.0',
+            'date' => '2026-11-30',
+            'summary' => 'Ajout des outils IA et de leurs crédits, des invitations programmées, de plusieurs photos par case et de l’aperçu des newsletters.',
+        ],
+        [
+            'version' => '1.1.1',
+            'date' => '2026-11-22',
+            'summary' => 'Correction de l’orthographe du nom SurpriCase dans le site et les e-mails.',
+        ],
+        [
+            'version' => '1.1.0',
+            'date' => '2026-11-17',
+            'summary' => 'Ajout des comptes, de la newsletter, de son interface d’administration et du guide d’utilisation.',
+        ],
+        [
+            'version' => '1.0.0',
+            'date' => '2026-11-05',
+            'summary' => 'Première version du projet SurpriCase.',
+        ],
+    ],
+];

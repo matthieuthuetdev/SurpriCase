@@ -45,7 +45,7 @@
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><input type="hidden" name="email" value="<?= $e($layoutEmail) ?>"><button class="btn btn-sm btn-love" type="submit">M’inscrire à la newsletter</button></form>
 <?php else: ?>
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><label class="visually-hidden" for="footer-newsletter-email">Adresse e-mail</label><input class="form-control form-control-sm" style="max-width:280px" id="footer-newsletter-email" type="email" name="email" placeholder="Votre adresse e-mail" required><button class="btn btn-sm btn-love" type="submit">M’inscrire</button></form>
-<?php endif ?></div></div></div></footer>
+<?php endif ?></div></div><div class="d-flex justify-content-end mt-4 pt-3 border-top"><a class="small text-secondary text-decoration-none" href="<?= $e($url('/changelog')) ?>">v<?= $e($appVersion) ?> · Journal des modifications</a></div></div></footer>
 <?php endif ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="<?= $e($url('/scripts/app.js')) ?>" defer></script>

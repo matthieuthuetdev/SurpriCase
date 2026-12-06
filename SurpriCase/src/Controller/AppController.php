@@ -46,6 +46,18 @@ final class AppController
         return $this->page($request, 'how_it_works', ['title' => 'Comment ça marche ?']);
     }
 
+    #[Route('/changelog', name: 'changelog', methods: ['GET'])]
+    public function changelog(Request $request): Response
+    {
+        $releaseInfo = require $this->projectDir.'/config/releases.php';
+
+        return $this->page($request, 'changelog', [
+            'title' => 'Journal des modifications',
+            'appVersion' => $releaseInfo['current'],
+            'releases' => $releaseInfo['releases'],
+        ]);
+    }
+
     #[Route('/inscription', name: 'register', methods: ['GET', 'POST'])]
     public function register(Request $request): Response
     {
@@ -1720,6 +1732,10 @@ final class AppController
 
     private function page(Request $request, string $template, array $data = []): Response
     {
+        if (!isset($data['appVersion'])) {
+            $releaseInfo = require $this->projectDir.'/config/releases.php';
+            $data['appVersion'] = $releaseInfo['current'];
+        }
         $token = $request->getSession()->get('csrf_token');
         if (!$token) {
             $token = bin2hex(random_bytes(32));
