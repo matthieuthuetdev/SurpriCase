@@ -8,6 +8,7 @@ use App\Service\Mailer;
 use App\Service\MailerException;
 use App\Service\OpenAiService;
 use App\Service\ScheduledInvitationService;
+use App\Service\StripePaymentService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -28,7 +29,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -49,6 +50,7 @@ final class AppController
     public function register(Request $request): Response
     {
         if (!$request->isMethod('POST')) {
+            $this->rememberReceivedCalendarClaim($request);
             return $this->page($request, 'auth', ['mode' => 'register']);
         }
 
@@ -76,6 +78,7 @@ final class AppController
     public function login(Request $request): Response
     {
         if (!$request->isMethod('POST')) {
+            $this->rememberReceivedCalendarClaim($request);
             return $this->page($request, 'auth', ['mode' => 'login']);
         }
 
@@ -116,10 +119,18 @@ final class AppController
 
             $this->pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$email]);
             $session = $request->getSession();
+            $pendingCalendarToken = (string) $session->get('pending_received_calendar_token', '');
             $session->remove('pending_login_remember');
+            $session->remove('pending_received_calendar_token');
             $session->migrate(true);
             $session->set('user_id', (int) $user['id']);
-            $response = $this->redirect('/tableau-de-bord', $request);
+            $destination = '/tableau-de-bord';
+            if ($pendingCalendarToken !== '') {
+                $destination = $this->acceptReceivedCalendarForUser($pendingCalendarToken, (int) $user['id'], $email)
+                    ? '/calendriers-recus?ajoute=1'
+                    : '/calendriers-recus?claim_error=1';
+            }
+            $response = $this->redirect($destination, $request);
             $this->setRememberLogin($request, $response, (int) $user['id'], $rememberMe);
 
             return $response;
@@ -328,15 +339,15 @@ final class AppController
 
         $stats = [
             'calendar_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM calendars')->fetchColumn(),
-            'paid_calendar_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status = 'paid' AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
+            'paid_calendar_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
             'pending_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(total_cents),0) FROM orders WHERE payment_status = 'paid' AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(total_cents),0) FROM orders WHERE status NOT IN ('cancelled','refunded') AND payment_status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(total_cents),0) FROM orders WHERE payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
+            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
-        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
         $campaigns = $this->pdo->query('SELECT id, subject, status, recipient_count, sent_count, failed_count, created_at, sent_at FROM newsletter_campaigns ORDER BY id DESC LIMIT 30')->fetchAll();
         $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
         $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
@@ -445,7 +456,7 @@ final class AppController
         return $this->redirect('/administration/newsletter', $request);
     }
 
-    #[Route('/commandes/{orderId}/paiement', name: 'order_payment', requirements: ['orderId' => '\\d+'], methods: ['GET'])]
+    #[Route('/commandes/{orderId}/paiement', name: 'order_payment', requirements: ['orderId' => '\\d+'], methods: ['GET', 'POST'])]
     public function orderPayment(int $orderId, Request $request): Response
     {
         $user = $this->requireUser($request);
@@ -461,8 +472,68 @@ final class AppController
         }
         $statement = $this->pdo->prepare('SELECT product_code, description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $statement->execute([$orderId]);
+        $items = $statement->fetchAll();
+        $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
 
-        return $this->page($request, 'payment_unavailable', ['user' => $user, 'order' => $order, 'items' => $statement->fetchAll()]);
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            try {
+                $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl);
+                return new Response('', 303, ['Location' => $checkoutUrl]);
+            } catch (\RuntimeException $exception) {
+                $request->getSession()->getFlashBag()->add('payment_error', $exception->getMessage());
+                return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
+            } catch (\Throwable $exception) {
+                $request->getSession()->getFlashBag()->add('payment_error', 'Le paiement n’a pas pu être préparé. Réessayez dans quelques instants.');
+                return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
+            }
+        }
+
+        return $this->page($request, 'payment_unavailable', [
+            'user' => $user,
+            'order' => $order,
+            'items' => $items,
+            'paymentsEnabled' => $this->stripePayments->enabled(),
+            'paymentsConfigured' => $this->stripePayments->configured(),
+            'paymentMode' => $this->stripePayments->mode(),
+            'paymentError' => $paymentError,
+        ]);
+    }
+
+    #[Route('/commandes/{orderId}/retour', name: 'order_payment_return', requirements: ['orderId' => '\\d+'], methods: ['GET'])]
+    public function orderPaymentReturn(int $orderId, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+
+        $statement = $this->pdo->prepare('SELECT order_reference, payment_status, total_cents FROM orders WHERE id = ? AND user_id = ?');
+        $statement->execute([$orderId, (int) $user['id']]);
+        $order = $statement->fetch();
+        if (!$order) return new Response('Commande introuvable.', 404);
+
+        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId]);
+    }
+
+    #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['POST'])]
+    public function stripeWebhook(Request $request): Response
+    {
+        if ($request->headers->getInt('Content-Length') > 1048576) {
+            return new Response('Webhook payload too large.', 413);
+        }
+
+        try {
+            $this->stripePayments->handleWebhook(
+                $request->getContent(),
+                (string) $request->headers->get('Stripe-Signature', ''),
+            );
+        } catch (\UnexpectedValueException|\Stripe\Exception\SignatureVerificationException $exception) {
+            return new Response('Invalid Stripe webhook.', 400);
+        } catch (\Throwable $exception) {
+            return new Response('Stripe webhook processing failed.', 500);
+        }
+
+        return new Response('OK', 200);
     }
 
     #[Route('/tableau-de-bord/calendrier/{calendarId}', name: 'calendar_dashboard', requirements: ['calendarId' => '\\d+'])]
@@ -515,31 +586,65 @@ final class AppController
         if ($user instanceof Response) return $user;
         $this->checkCsrf($request);
 
-        $statement = $this->pdo->prepare('SELECT cr.id AS recipient_id, cr.email FROM calendar_recipients cr WHERE cr.token = ?');
-        $statement->execute([$token]);
-        $recipient = $statement->fetch();
-        if (!$recipient || mb_strtolower((string) $recipient['email']) !== mb_strtolower((string) $user['email'])) {
+        if (!$this->acceptReceivedCalendarForUser($token, (int) $user['id'], (string) $user['email'])) {
             return new Response('Ce calendrier ne correspond pas à l’adresse e-mail de votre compte.', 403);
-        }
-
-        $existing = $this->pdo->prepare('SELECT user_id FROM received_calendars WHERE recipient_id = ?');
-        $existing->execute([(int) $recipient['recipient_id']]);
-        $linkedUserId = $existing->fetchColumn();
-        if ($linkedUserId !== false && (int) $linkedUserId !== (int) $user['id']) {
-            return new Response('Ce calendrier est déjà associé à un autre compte.', 409);
-        }
-        if ($linkedUserId === false) {
-            $this->pdo->prepare("INSERT INTO received_calendars (recipient_id, user_id, personal_message, status, accepted_at) VALUES (?, ?, '', 'accepted', CURRENT_TIMESTAMP)")
-                ->execute([(int) $recipient['recipient_id'], (int) $user['id']]);
-        } else {
-            $this->pdo->prepare("UPDATE received_calendars SET status = 'accepted', accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP) WHERE recipient_id = ? AND user_id = ?")
-                ->execute([(int) $recipient['recipient_id'], (int) $user['id']]);
         }
 
         $returnTo = (string) $request->request->get('return_to', 'list');
         return $returnTo === 'calendar'
             ? $this->redirect('/cadeau/'.$token.'?ajoute=1', $request)
             : $this->redirect('/calendriers-recus?ajoute=1', $request);
+    }
+
+    private function rememberReceivedCalendarClaim(Request $request): void
+    {
+        $token = (string) $request->query->get('claim_calendar', '');
+        if (!preg_match('/^[a-f0-9]{48}$/', $token)) return;
+
+        $statement = $this->pdo->prepare('SELECT 1 FROM calendar_recipients WHERE token = ?');
+        $statement->execute([$token]);
+        if ($statement->fetchColumn()) {
+            $request->getSession()->set('pending_received_calendar_token', $token);
+        }
+    }
+
+    private function acceptReceivedCalendarForUser(string $token, int $userId, string $email): bool
+    {
+        if (!preg_match('/^[a-f0-9]{48}$/', $token)) return false;
+
+        $this->pdo->beginTransaction();
+        try {
+            $statement = $this->pdo->prepare('SELECT cr.id AS recipient_id, cr.email, c.user_id AS owner_id FROM calendar_recipients cr JOIN calendars c ON c.id = cr.calendar_id WHERE cr.token = ? FOR UPDATE');
+            $statement->execute([$token]);
+            $recipient = $statement->fetch();
+            if (!$recipient
+                || (int) $recipient['owner_id'] === $userId
+                || mb_strtolower((string) $recipient['email']) !== mb_strtolower($email)) {
+                $this->pdo->rollBack();
+                return false;
+            }
+
+            $existing = $this->pdo->prepare('SELECT user_id FROM received_calendars WHERE recipient_id = ? FOR UPDATE');
+            $existing->execute([(int) $recipient['recipient_id']]);
+            $linkedUserId = $existing->fetchColumn();
+            if ($linkedUserId !== false && (int) $linkedUserId !== $userId) {
+                $this->pdo->rollBack();
+                return false;
+            }
+            if ($linkedUserId === false) {
+                $this->pdo->prepare("INSERT INTO received_calendars (recipient_id, user_id, personal_message, status, accepted_at) VALUES (?, ?, '', 'accepted', CURRENT_TIMESTAMP)")
+                    ->execute([(int) $recipient['recipient_id'], $userId]);
+            } else {
+                $this->pdo->prepare("UPDATE received_calendars SET status = 'accepted', accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP) WHERE recipient_id = ? AND user_id = ?")
+                    ->execute([(int) $recipient['recipient_id'], $userId]);
+            }
+
+            $this->pdo->commit();
+            return true;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
     }
 
     #[Route('/tableau-de-bord/calendrier/{calendarId}/destinataires/ajouter', name: 'calendar_add_recipient_form', requirements: ['calendarId' => '\\d+'], methods: ['GET'])]
@@ -722,10 +827,26 @@ final class AppController
             return new Response('Case introuvable.', 404);
         }
         $entry['images'] = $this->dayImages($entry);
+        $uploadWarningCount = max(0, (int) $request->query->get('upload_warning', 0));
 
         $aiBalance = $calendar['plan'] === 'pro' ? $this->aiCredits->syncProCalendarGrants((int) $user['id']) : 0;
 
         if ($request->isMethod('POST')) {
+            // PHP discards the entire multipart body when post_max_size is exceeded.
+            // Detect that case before CSRF validation so existing content is left untouched.
+            $contentLength = (int) $request->server->get('CONTENT_LENGTH', 0);
+            $postMax = trim((string) ini_get('post_max_size'));
+            if ($contentLength > 0 && preg_match('/^(\d+)\s*([KMG])?$/i', $postMax, $limitMatch)) {
+                $postMaxBytes = (int) $limitMatch[1] * match (strtoupper($limitMatch[2] ?? '')) {
+                    'G' => 1024 ** 3,
+                    'M' => 1024 ** 2,
+                    'K' => 1024,
+                    default => 1,
+                };
+                if ($postMaxBytes > 0 && $contentLength > $postMaxBytes && !$request->request->has('_token')) {
+                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le total des photos dépasse la limite de réception du serveur. Réduisez leur taille ou envoyez-en moins à la fois. Aucune modification n’a été enregistrée.']);
+                }
+            }
             $this->checkCsrf($request);
             $message = trim((string) $request->request->get('message'));
             if (mb_strlen($message) > 1500) {
@@ -733,6 +854,7 @@ final class AppController
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
             }
             $newImagePaths = [];
+            $uploadWarningCount = 0;
             $requestedRemovals = array_values(array_unique(array_map('strval', ($request->request->all()['remove_images'] ?? []))));
             $removedImagePaths = array_values(array_intersect($entry['images'], $requestedRemovals));
             $generatedPath = (string) $request->request->get('generated_image_path', '');
@@ -744,26 +866,21 @@ final class AppController
             if ($calendar['plan'] === 'leger' && ($images || $newImagePaths)) {
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
             }
-            if (count($entry['images']) - count($removedImagePaths) + count($images) + count($newImagePaths) > 10) {
-                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Une case peut contenir jusqu’à 10 images.']);
-            }
+            $availableImageSlots = max(0, 10 - (count($entry['images']) - count($removedImagePaths) + count($newImagePaths)));
             foreach ($images as $image) {
                 $entry['message'] = $message;
                 if (!$image->isValid()) {
-                    $uploadError = match ($image->getError()) {
-                        UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Le fichier dépasse la limite autorisée par le serveur. Choisissez une image plus petite.',
-                        UPLOAD_ERR_PARTIAL => 'Le transfert de l’image a été interrompu. Réessayez.',
-                        UPLOAD_ERR_NO_TMP_DIR => 'Le serveur ne dispose pas de dossier temporaire pour recevoir l’image.',
-                        UPLOAD_ERR_CANT_WRITE => 'Le serveur n’a pas pu enregistrer l’image reçue.',
-                        UPLOAD_ERR_EXTENSION => 'Le serveur a bloqué le transfert de cette image.',
-                        default => 'Le transfert de l’image a échoué. Réessayez avec un autre fichier.',
-                    };
-
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => $uploadError]);
+                    ++$uploadWarningCount;
+                    continue;
                 }
                 $mimeType = $this->detectImageMimeType($image->getPathname());
                 if ($image->getSize() > 5 * 1024 * 1024 || !in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Image JPEG, PNG ou WebP de 5 Mo maximum.']);
+                    ++$uploadWarningCount;
+                    continue;
+                }
+                if (count($newImagePaths) >= $availableImageSlots) {
+                    ++$uploadWarningCount;
+                    continue;
                 }
                 $uploadDirectory = $this->projectDir.'/public/uploads';
                 if (!is_dir($uploadDirectory) && !@mkdir($uploadDirectory, 0775, true) && !is_dir($uploadDirectory)) {
@@ -781,7 +898,8 @@ final class AppController
                 try {
                     $image->move($uploadDirectory, $name);
                 } catch (FileException) {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le serveur n’a pas pu enregistrer l’image. Vérifiez les droits de public/uploads puis réessayez.']);
+                    ++$uploadWarningCount;
+                    continue;
                 }
                 $newImagePaths[] = '/uploads/'.$name;
             }
@@ -816,10 +934,20 @@ final class AppController
                 if (!(int) $stillUsed->fetchColumn() && is_file($file)) @unlink($file);
             }
 
-            return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId, $request);
+            $target = '/tableau-de-bord/calendrier/'.$calendarId;
+            if ($uploadWarningCount > 0) $target = '/tableau-de-bord/calendrier/'.$calendarId.'/jour/'.$day.'?upload_warning='.$uploadWarningCount;
+
+            return $this->redirect($target, $request);
         }
 
-        return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance]);
+        $uploadWarning = null;
+        if ($uploadWarningCount === 1) {
+            $uploadWarning = '1 photo n’a pas été ajoutée (format non pris en charge, taille supérieure à 5 Mo ou erreur de transfert). Les autres modifications et photos valides ont bien été enregistrées.';
+        } elseif ($uploadWarningCount > 1) {
+            $uploadWarning = sprintf('%d photos n’ont pas été ajoutées (format non pris en charge, taille supérieure à 5 Mo ou erreur de transfert). Les autres modifications et photos valides ont bien été enregistrées.', $uploadWarningCount);
+        }
+
+        return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'uploadWarning' => $uploadWarning]);
     }
 
     #[Route('/tableau-de-bord/calendrier/{calendarId}/jour/{day}/ia-correction', name: 'ai_correct_day', requirements: ['calendarId' => '\\d+', 'day' => '\\d+'], methods: ['POST'])]
@@ -952,18 +1080,26 @@ final class AppController
         $isCreator = $sessionUserId && (int) $sessionUserId === (int) $calendar['user_id'];
         $paymentPending = $calendar['recipient_order_item_id'] !== null && $calendar['order_payment_status'] !== 'paid';
         $limitedUnpaidAccess = $paymentPending && !$isCreator;
-        $offerToAddReceived = false;
+        $recipientAccountMatches = false;
+        $alreadyReceived = false;
         $receivedCalendarStatus = null;
-        if ($sessionUserId && !empty($calendar['recipient_id']) && filter_var($calendar['recipient_email'], FILTER_VALIDATE_EMAIL)) {
-            $account = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
-            $account->execute([$sessionUserId]);
-            if (mb_strtolower((string) $account->fetchColumn()) === mb_strtolower((string) $calendar['recipient_email'])) {
-                $received = $this->pdo->prepare('SELECT status FROM received_calendars WHERE recipient_id = ? AND user_id = ?');
-                $received->execute([(int) $calendar['recipient_id'], $sessionUserId]);
-                $receivedCalendarStatus = $received->fetchColumn();
-                $offerToAddReceived = $receivedCalendarStatus !== 'accepted';
+        if (!empty($calendar['recipient_id'])) {
+            $received = $this->pdo->prepare('SELECT user_id, status FROM received_calendars WHERE recipient_id = ?');
+            $received->execute([(int) $calendar['recipient_id']]);
+            $receivedRecord = $received->fetch();
+            if ($receivedRecord) {
+                $alreadyReceived = true;
+                if ($sessionUserId && (int) $receivedRecord['user_id'] === (int) $sessionUserId) {
+                    $receivedCalendarStatus = $receivedRecord['status'];
+                }
             }
         }
+        if ($sessionUserId && !$isCreator && !empty($calendar['recipient_id']) && filter_var($calendar['recipient_email'], FILTER_VALIDATE_EMAIL)) {
+            $account = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+            $account->execute([$sessionUserId]);
+            $recipientAccountMatches = mb_strtolower((string) $account->fetchColumn()) === mb_strtolower((string) $calendar['recipient_email']);
+        }
+        $showAddReceived = !$isCreator && !$alreadyReceived;
 
         $actualDay = $this->currentAdventDay();
         $displayDay = $actualDay;
@@ -987,7 +1123,7 @@ final class AppController
                 return new Response('Le cadeau du 25 décembre n’est pas activé.', 403);
             }
             if ($limitedUnpaidAccess && (int) $day > 15) {
-                return new Response('Les cases 16 à 25 seront accessibles lorsque la commande du calendrier aura été réglée.', 403);
+                return new Response('Cette case n’est pas encore disponible.', 403);
             }
             if ($displayDay !== null && (int) $day > $displayDay) {
                 return new Response('Cette case n’est pas encore disponible.', 403);
@@ -1002,12 +1138,14 @@ final class AppController
 
             return $this->page($request, 'recipient', [
                 'calendar' => $calendar,
+                'hideSiteChrome' => !$sessionUserId,
                 'days' => $this->recipientDays((int) $calendar['id'], $countOpens),
                 'countOpens' => $countOpens,
                 'displayDay' => $displayDay,
                 'daysUntilAvailable' => $daysUntilAvailable,
                 'paymentPending' => $limitedUnpaidAccess,
-                'offerToAddReceived' => $offerToAddReceived,
+                'showAddReceived' => $showAddReceived,
+                'recipientAccountMatches' => $recipientAccountMatches,
                 'receivedCalendarStatus' => $receivedCalendarStatus,
                 'opened' => $day,
                 'openedEntry' => $entry,
@@ -1016,12 +1154,14 @@ final class AppController
 
         return $this->page($request, 'recipient', [
             'calendar' => $calendar,
+            'hideSiteChrome' => !$sessionUserId,
             'days' => $this->recipientDays((int) $calendar['id'], $countOpens),
             'countOpens' => $countOpens,
             'displayDay' => $displayDay,
             'daysUntilAvailable' => $daysUntilAvailable,
             'paymentPending' => $limitedUnpaidAccess,
-            'offerToAddReceived' => $offerToAddReceived,
+            'showAddReceived' => $showAddReceived,
+            'recipientAccountMatches' => $recipientAccountMatches,
             'receivedCalendarStatus' => $receivedCalendarStatus,
         ]);
     }
@@ -1442,7 +1582,7 @@ final class AppController
             $expiresAt,
             $request->getBasePath() ?: '/',
             null,
-            $request->isSecure(),
+            $this->rememberCookieSecure($request),
             true,
             false,
             Cookie::SAMESITE_LAX,
@@ -1455,6 +1595,13 @@ final class AppController
         $this->pdo->prepare('DELETE FROM remember_tokens WHERE token_hash = ?')->execute([hash('sha256', $token)]);
     }
 
+    private function rememberCookieSecure(Request $request): bool
+    {
+        $environment = (string) ($_SERVER['APP_ENV'] ?? $_ENV['APP_ENV'] ?? 'dev');
+
+        return $request->isSecure() || $environment === 'prod';
+    }
+
     private function expireRememberCookie(Request $request, Response $response): void
     {
         $response->headers->setCookie(new Cookie(
@@ -1463,7 +1610,7 @@ final class AppController
             time() - 3600,
             $request->getBasePath() ?: '/',
             null,
-            $request->isSecure(),
+            $this->rememberCookieSecure($request),
             true,
             false,
             Cookie::SAMESITE_LAX,

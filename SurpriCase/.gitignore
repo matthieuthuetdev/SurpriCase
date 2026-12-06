@@ -7,6 +7,9 @@
 /public/bundles/
 /var/
 /public/uploads/
+!/public/uploads/
+/public/uploads/*
+!/public/uploads/.htaccess
 /vendor/
 /migrations/
 /migration/

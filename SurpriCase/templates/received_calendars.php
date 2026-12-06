@@ -3,6 +3,7 @@
   <a class="btn btn-outline-love" href="<?= $e($url('/tableau-de-bord')) ?>">Mes calendriers créés</a>
 </div>
 <?php if (!empty($_GET['ajoute'])): ?><div class="alert alert-success">Ce calendrier a été ajouté à vos calendriers reçus.</div><?php endif ?>
+<?php if (!empty($_GET['claim_error'])): ?><div class="alert alert-warning">Ce calendrier n’a pas pu être ajouté. Connectez-vous avec l’adresse e-mail à laquelle l’invitation a été envoyée.</div><?php endif ?>
 <?php if (!$receivedCalendars): ?>
   <section class="form-card text-center py-5"><h2 class="h4">Aucun calendrier reçu pour le moment</h2><p class="text-secondary mb-0">Lorsqu’un proche partagera un calendrier avec votre compte, vous le retrouverez ici.</p></section>
 <?php else: ?>

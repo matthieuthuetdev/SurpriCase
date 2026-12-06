@@ -27,7 +27,20 @@ php bin/console app:newsletter:send "Une nouveauté" "Le site propose désormais
 
 ## État des offres
 
-Les achats créent les calendriers immédiatement et enregistrent une commande `awaiting_payment` avec `payment_status=not_started`. Le tableau de bord affiche ensuite le bouton de règlement; tant que le paiement n’est pas connecté, il ouvre une page qui indique qu’aucun débit n’est effectué. Aucun paiement ni aucune facture ne sont créés pour le moment. Aucune donnée de carte bancaire ne doit être enregistrée dans cette application : un futur prestataire gérera les cartes et seules ses références, statuts et événements seront conservés.
+Les achats créent les calendriers immédiatement et enregistrent le prix en centimes dans une commande. Stripe Checkout est intégré en paiement unique : les données de carte sont saisies sur la page hébergée par Stripe, jamais sur SurpriCase. La commande ne devient payée qu’après vérification et traitement d’un webhook Stripe signé. Le succès du navigateur ne suffit pas à valider un paiement. Les factures applicatives ne sont pas encore émises; configurez d’abord les informations légales du vendeur et le régime de TVA.
+
+### Paiements de test Stripe
+
+Installez les variables suivantes dans `.env.local` en local ou dans le gestionnaire de secrets de l’hébergeur. `PAYMENT_ENABLED` doit rester à `0` tant que le parcours et le webhook n’ont pas été validés. Pour les premiers essais, utilisez exclusivement une clé `sk_test_...` et `PAYMENT_MODE=test`.
+
+```ini
+PAYMENT_ENABLED=1
+PAYMENT_MODE=test
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+Pour les tests en local, installez Stripe CLI puis lancez `stripe listen --forward-to http://localhost/SurpriCase/SurpriCase/public/stripe/webhook` (adaptez le chemin au dossier servi par Apache). Copiez le secret `whsec_...` affiché par la CLI dans `.env.local`. Sur le site en ligne, créez un endpoint webhook en mode test vers `https://surpricase.fr/stripe/webhook` et abonnez-le aux événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` et `checkout.session.expired`. Les secrets test et live sont distincts. Le code de cette version refuse les clés live : le mode réel restera bloqué tant que le vendeur, la fiscalité et l’émission des factures ne seront pas configurés et validés.
 
 ## Préparation à la mise en ligne
 
