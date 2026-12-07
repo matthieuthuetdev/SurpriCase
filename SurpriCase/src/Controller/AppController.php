@@ -571,6 +571,25 @@ final class AppController
         ]);
     }
 
+    #[Route('/administration/beta-testeurs/retirer/{userId}', name: 'admin_payment_beta_tester_remove', requirements: ['userId' => '\\d+'], methods: ['POST'])]
+    public function removePaymentBetaTester(Request $request, int $userId): Response
+    {
+        $admin = $this->requireUser($request);
+        if ($admin instanceof Response) return $admin;
+        if (!$this->isNewsletterAdmin($admin)) return new Response('Page introuvable.', 404);
+        $this->checkCsrf($request);
+        if ($this->stripePayments->mode() !== 'test') return new Response('La gestion du programme bêta est réservée au mode test Stripe.', 409);
+
+        $statement = $this->pdo->prepare('DELETE FROM payment_beta_testers WHERE user_id = ?');
+        $statement->execute([$userId]);
+        $message = $statement->rowCount() > 0
+            ? 'Le compte a été retiré du programme bêta. Ses commandes et paiements de test restent dans l’historique.'
+            : 'Ce compte ne figure déjà plus parmi les bêta-testeurs.';
+        $request->getSession()->getFlashBag()->add('payment_beta', ['type' => $statement->rowCount() > 0 ? 'success' : 'info', 'message' => $message]);
+
+        return $this->redirect('/administration/outils', $request);
+    }
+
     #[Route('/administration/beta-testeurs', name: 'admin_payment_beta_testers', methods: ['POST'])]
     public function managePaymentBetaTester(Request $request): Response
     {
