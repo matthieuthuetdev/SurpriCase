@@ -625,6 +625,25 @@ final class AppController
             $output = "$ git pull origin\n".$git['output'];
             $success = $git['exit_code'] === 0;
             if ($success) {
+                $composerCli = 'composer';
+                foreach (['/usr/local/bin/composer', '/usr/bin/composer'] as $candidate) {
+                    if (is_executable($candidate)) {
+                        $composerCli = $candidate;
+                        break;
+                    }
+                }
+                $dependencies = $this->runAdminCommand([
+                    $composerCli,
+                    'install',
+                    '--no-dev',
+                    '--optimize-autoloader',
+                    '--no-interaction',
+                    '--prefer-dist',
+                ], $this->projectDir);
+                $output .= "\n\n$ composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist\n".$dependencies['output'];
+                $success = $dependencies['exit_code'] === 0;
+            }
+            if ($success) {
                 $phpCli = PHP_BINDIR.DIRECTORY_SEPARATOR.(PHP_OS_FAMILY === 'Windows' ? 'php.exe' : 'php');
                 if (!is_file($phpCli)) $phpCli = 'php';
                 $appEnvironment = $_SERVER['APP_ENV'] ?? $_ENV['APP_ENV'] ?? 'prod';
@@ -634,8 +653,10 @@ final class AppController
                 $cache = $this->runAdminCommand([$phpCli, 'bin/console', 'cache:clear', '--env='.$appEnvironment], $this->projectDir);
                 $output .= "\n\n$ php bin/console cache:clear --env=".$appEnvironment."\n".$cache['output'];
                 $success = $cache['exit_code'] === 0;
-            } else {
+            } elseif ($git['exit_code'] !== 0) {
                 $output .= "\nLe cache n’a pas été vidé, car la mise à jour Git a échoué.";
+            } else {
+                $output .= "\nLe cache n’a pas été vidé, car l’installation des dépendances Composer a échoué.";
             }
             $request->getSession()->getFlashBag()->add('admin_maintenance', [
                 'success' => $success,

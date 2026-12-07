@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.7.0',
+    'current' => '1.7.1',
     'releases' => [
+        [
+            'version' => '1.7.1',
+            'date' => '2026-12-07',
+            'summary' => 'La mise à jour depuis l’administration installe maintenant les dépendances Composer avant de vider le cache.',
+        ],
         [
             'version' => '1.7.0',
             'date' => '2026-12-07',
