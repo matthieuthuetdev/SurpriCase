@@ -11,7 +11,15 @@
       <fieldset class="mb-4"><legend class="h5">Comment s’est déroulé le paiement ?</legend>
         <?php foreach (['excellent' => 'Très facilement', 'good' => 'Plutôt facilement', 'average' => 'Ni facile ni difficile', 'difficult' => 'Difficilement', 'blocked' => 'Je n’ai pas pu terminer'] as $value => $label): ?><label class="form-check mb-2"><input class="form-check-input" type="radio" name="flow_rating" value="<?= $e($value) ?>" required><span class="form-check-label"><?= $e($label) ?></span></label><?php endforeach ?>
       </fieldset>
-      <div class="mb-4"><label class="form-label h5" for="ease-rating">À quel point le parcours était-il simple ? <output id="ease-output">3</output>/5</label><input class="form-range" type="range" min="1" max="5" value="3" id="ease-rating" name="ease_rating" oninput="document.getElementById('ease-output').value=this.value"></div>
+      <fieldset class="mb-4">
+        <legend class="form-label h5">À quel point le parcours était-il simple ?</legend>
+        <div class="d-flex flex-wrap gap-2" role="radiogroup" aria-label="Simplicité du parcours">
+          <?php foreach (range(1, 5) as $rating): $ratingId = 'ease-rating-'.$rating; ?>
+            <input class="btn-check" type="radio" name="ease_rating" id="<?= $e($ratingId) ?>" value="<?= $rating ?>" autocomplete="off" required <?= $rating === 3 ? 'checked' : '' ?>>
+            <label class="btn btn-outline-love px-4" for="<?= $e($ratingId) ?>"><?= $rating ?>/5</label>
+          <?php endforeach ?>
+        </div>
+      </fieldset>
       <fieldset class="mb-4"><legend class="h5">Avez-vous rencontré un problème ?</legend>
         <?php foreach (['none' => 'Aucun', 'order_summary' => 'Récapitulatif de commande', 'billing' => 'Informations de facturation', 'stripe' => 'Page Stripe ou carte de test', 'confirmation' => 'Confirmation du paiement', 'email' => 'Courriel de confirmation', 'credits' => 'Crédits IA', 'other' => 'Autre'] as $value => $label): ?><label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="issues[]" value="<?= $e($value) ?>"><span class="form-check-label"><?= $e($label) ?></span></label><?php endforeach ?>
       </fieldset>
