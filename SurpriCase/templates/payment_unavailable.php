@@ -1,5 +1,5 @@
 <div class="row justify-content-center"><div class="col-xl-9">
-  <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><p class="eyebrow">Récapitulatif de votre commande</p><h1 class="h2 mb-1">Vérifiez votre commande avant le paiement</h1><p class="text-secondary mb-0">Commande <?= $e($order['order_reference']) ?></p></div><a class="btn btn-outline-love" href="<?= $e($url('/offres')) ?>">Modifier ma sélection</a></div>
+  <div class="mb-4"><p class="eyebrow">Récapitulatif de votre commande</p><h1 class="h2 mb-1">Vérifiez votre commande avant le paiement</h1><p class="text-secondary mb-0">Commande <?= $e($order['order_reference']) ?></p></div>
   <?php if (!empty($paymentError)): ?><div class="alert alert-danger"><?= $e($paymentError) ?></div><?php endif ?>
   <?php if (!empty($betaAccessBlocked)): ?><div class="alert alert-info">Les paiements de test sont réservés aux bêta-testeurs invités par SurpriCase.</div><?php endif ?>
   <?php if (!empty($_GET['annule'])): ?><div class="alert alert-info">Le paiement a été annulé. La commande reste disponible et vous pouvez réessayer.</div><?php endif ?>

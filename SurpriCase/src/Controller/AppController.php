@@ -3,6 +3,7 @@
 namespace App\Controller;
 
 use App\Service\Database;
+use App\Service\CalendarDeletionException;
 use App\Service\ErrorReporter;
 use App\Service\AiCreditService;
 use App\Service\Mailer;
@@ -199,7 +200,77 @@ final class AppController
 
         $paymentAccessAllowed = $this->stripePayments->mode() !== 'test' || $this->isPaymentBetaTester((int) $user['id']);
 
-        return $this->page($request, 'dashboard', ['user' => $user, 'calendars' => $calendars, 'unpaidOrders' => $unpaidOrders, 'paymentAccessAllowed' => $paymentAccessAllowed]);
+        $calendarDeleteSuccess = $request->getSession()->getFlashBag()->get('calendar_delete_success')[0] ?? null;
+        $calendarDeleteError = $request->getSession()->getFlashBag()->get('calendar_delete_error')[0] ?? null;
+
+        return $this->page($request, 'dashboard', [
+            'user' => $user,
+            'calendars' => $calendars,
+            'unpaidOrders' => $unpaidOrders,
+            'paymentAccessAllowed' => $paymentAccessAllowed,
+            'calendarDeleteSuccess' => $calendarDeleteSuccess,
+            'calendarDeleteError' => $calendarDeleteError,
+        ]);
+    }
+
+    #[Route('/tableau-de-bord/calendrier/{calendarId}/supprimer', name: 'calendar_delete', requirements: ['calendarId' => '\\d+'], methods: ['POST'])]
+    public function deleteCalendar(int $calendarId, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+
+        $calendarQuery = $this->pdo->prepare('SELECT c.id, c.order_item_id, oi.order_id, o.payment_status, o.status AS order_status FROM calendars c LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id WHERE c.id = ? AND c.user_id = ?');
+        $calendarQuery->execute([$calendarId, (int) $user['id']]);
+        $calendar = $calendarQuery->fetch();
+        if (!$calendar) return new Response('Calendrier introuvable.', 404);
+
+        $imageQuery = $this->pdo->prepare('SELECT image_path FROM days WHERE calendar_id = ? AND image_path <> \'\' UNION SELECT di.image_path FROM day_images di JOIN days d ON d.id = di.day_id WHERE d.calendar_id = ?');
+        $imageQuery->execute([$calendarId, $calendarId]);
+        $imagePaths = array_values(array_unique(array_filter(array_map('strval', $imageQuery->fetchAll(PDO::FETCH_COLUMN)))));
+        $orderId = (int) ($calendar['order_id'] ?? 0);
+        $keepOrderItem = in_array((string) ($calendar['payment_status'] ?? ''), ['paid', 'refunded'], true)
+            || in_array((string) ($calendar['order_status'] ?? ''), ['paid', 'refunded'], true);
+
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT id FROM calendars WHERE id = ? AND user_id = ? FOR UPDATE');
+            $lock->execute([$calendarId, (int) $user['id']]);
+            if (!$lock->fetchColumn()) throw new CalendarDeletionException('Calendrier introuvable. Actualisez la page puis réessayez.');
+
+            if ($orderId > 0 && !$keepOrderItem) {
+                $this->stripePayments->expireOpenCheckoutSessions($orderId, (int) $user['id']);
+                $this->pdo->prepare('DELETE FROM order_items WHERE id = ? AND order_id = ?')
+                    ->execute([(int) $calendar['order_item_id'], $orderId]);
+                $remaining = $this->pdo->prepare('SELECT COALESCE(SUM(total_cents), 0) FROM order_items WHERE order_id = ?');
+                $remaining->execute([$orderId]);
+                $remainingTotal = (int) $remaining->fetchColumn();
+                if ($remainingTotal === 0) {
+                    $this->pdo->prepare("UPDATE orders SET total_cents = 0, status = 'cancelled', payment_status = 'cancelled' WHERE id = ? AND user_id = ? AND payment_status <> 'paid'")
+                        ->execute([$orderId, (int) $user['id']]);
+                } else {
+                    $this->pdo->prepare("UPDATE orders SET total_cents = ?, status = 'awaiting_payment', payment_status = 'not_started' WHERE id = ? AND user_id = ? AND payment_status <> 'paid'")
+                        ->execute([$remainingTotal, $orderId, (int) $user['id']]);
+                }
+            }
+
+            $this->pdo->prepare('DELETE FROM calendars WHERE id = ? AND user_id = ?')->execute([$calendarId, (int) $user['id']]);
+            $this->pdo->commit();
+        } catch (CalendarDeletionException $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            $request->getSession()->getFlashBag()->add('calendar_delete_error', $exception->getMessage());
+            return $this->redirect('/tableau-de-bord', $request);
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            $this->errorReporter->report($exception, $request);
+            $request->getSession()->getFlashBag()->add('calendar_delete_error', 'Le calendrier n’a pas pu être supprimé. Réessayez dans quelques instants.');
+            return $this->redirect('/tableau-de-bord', $request);
+        }
+
+        $this->removeUnusedCalendarImages($imagePaths);
+        $request->getSession()->getFlashBag()->add('calendar_delete_success', 'Le calendrier et son contenu ont été supprimés définitivement.');
+
+        return $this->redirect('/tableau-de-bord', $request);
     }
 
     #[Route('/mon-compte', name: 'account', methods: ['GET'])]
@@ -1718,6 +1789,24 @@ final class AppController
         foreach ($recipients as &$recipient) $recipient['share_link'] = $base.$recipient['token'];
         unset($recipient);
         return $recipients;
+    }
+
+    private function removeUnusedCalendarImages(array $imagePaths): void
+    {
+        $uploadRoot = realpath($this->projectDir.'/public/uploads');
+        if ($uploadRoot === false) return;
+
+        $usage = $this->pdo->prepare('SELECT (SELECT COUNT(*) FROM days WHERE image_path = ?) + (SELECT COUNT(*) FROM day_images WHERE image_path = ?)');
+        foreach ($imagePaths as $path) {
+            if (!preg_match('#^/uploads/(?:[a-f0-9]{32}\.(?:jpg|png|webp)|ia_[a-f0-9]{32}\.png)$#', (string) $path)) continue;
+            $usage->execute([$path, $path]);
+            if ((int) $usage->fetchColumn() > 0) continue;
+
+            $file = realpath($uploadRoot.DIRECTORY_SEPARATOR.substr((string) $path, strlen('/uploads/')));
+            if ($file !== false && str_starts_with($file, $uploadRoot.DIRECTORY_SEPARATOR) && is_file($file)) {
+                @unlink($file);
+            }
+        }
     }
 
     /** Run one fixed maintenance command without invoking a shell. */

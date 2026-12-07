@@ -34,6 +34,62 @@ final class StripePaymentService
         return true;
     }
 
+    /** Expires any still-open Checkout Session before an unpaid calendar is removed. */
+    public function expireOpenCheckoutSessions(int $orderId, int $userId): void
+    {
+        $query = $this->pdo->prepare("SELECT o.payment_status, p.id, p.provider_checkout_id, p.status FROM orders o LEFT JOIN payments p ON p.order_id = o.id AND p.provider = ? AND p.status IN ('creating', 'checkout_open') WHERE o.id = ? AND o.user_id = ? FOR UPDATE");
+        $query->execute([$this->provider(), $orderId, $userId]);
+        $attempts = $query->fetchAll();
+        if (!$attempts) {
+            throw new CalendarDeletionException('La commande associée au calendrier est introuvable.');
+        }
+
+        if ((string) $attempts[0]['payment_status'] === 'paid') {
+            throw new CalendarDeletionException('Cette commande vient d’être payée. Actualisez la page puis réessayez.');
+        }
+
+        $activeAttempts = array_values(array_filter($attempts, static fn (array $attempt): bool => $attempt['id'] !== null));
+        if ($activeAttempts === []) {
+            return;
+        }
+        if (!$this->configured()) {
+            throw new CalendarDeletionException('Impossible de vérifier une session Stripe active. Réessayez dans quelques instants.');
+        }
+
+        $stripe = $this->client();
+        foreach ($activeAttempts as $attempt) {
+            if ($attempt['status'] === 'creating') {
+                throw new CalendarDeletionException('Une préparation de paiement est en cours. Attendez quelques instants puis réessayez.');
+            }
+            $checkoutId = trim((string) $attempt['provider_checkout_id']);
+            if ($checkoutId === '') {
+                throw new CalendarDeletionException('La session de paiement est en cours de finalisation. Réessayez dans quelques instants.');
+            }
+
+            try {
+                $session = $stripe->checkout->sessions->retrieve($checkoutId);
+            } catch (\Stripe\Exception\InvalidRequestException) {
+                $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'session_not_found' WHERE id = ? AND status = 'checkout_open'")
+                    ->execute([(int) $attempt['id']]);
+                continue;
+            }
+
+            if ($session->status === 'complete' || (string) ($session->payment_status ?? '') === 'paid') {
+                throw new CalendarDeletionException('Le paiement est déjà en cours de confirmation. Actualisez la page puis réessayez.');
+            }
+            if ($session->status === 'open') {
+                $stripe->checkout->sessions->expire($checkoutId);
+            } elseif ($session->status !== 'expired') {
+                throw new CalendarDeletionException('La session Stripe ne peut pas être fermée maintenant. Réessayez plus tard.');
+            }
+            $this->pdo->prepare("UPDATE payments SET status = 'expired' WHERE id = ? AND status = 'checkout_open'")
+                ->execute([(int) $attempt['id']]);
+        }
+
+        $this->pdo->prepare("UPDATE orders SET payment_status = 'expired' WHERE id = ? AND user_id = ? AND payment_status = 'pending'")
+            ->execute([$orderId, $userId]);
+    }
+
     public function mode(): string
     {
         return $this->setting('PAYMENT_MODE') ?: 'test';

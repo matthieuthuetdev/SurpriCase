@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.7.2',
+    'current' => '1.8.0',
     'releases' => [
+        [
+            'version' => '1.8.0',
+            'date' => '2026-12-07',
+            'summary' => 'Ajout de la suppression définitive des calendriers avec confirmation, ajustement sécurisé des commandes impayées et retrait du bouton trompeur de modification de sélection.',
+        ],
         [
             'version' => '1.7.2',
             'date' => '2026-12-07',
