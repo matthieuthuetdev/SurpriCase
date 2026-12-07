@@ -197,6 +197,7 @@ final class AppController
         $statement = $this->pdo->prepare("SELECT o.*, (SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id = o.id) AS item_count FROM orders o WHERE o.user_id = ? AND o.payment_status <> 'paid' AND o.status NOT IN ('cancelled', 'refunded') ORDER BY o.created_at DESC");
         $statement->execute([$user['id']]);
         $unpaidOrders = $statement->fetchAll();
+        $unpaidTotalCents = array_sum(array_map(static fn(array $order): int => (int) $order['total_cents'], $unpaidOrders));
 
         $paymentAccessAllowed = $this->stripePayments->mode() !== 'test' || $this->isPaymentBetaTester((int) $user['id']);
 
@@ -207,6 +208,7 @@ final class AppController
             'user' => $user,
             'calendars' => $calendars,
             'unpaidOrders' => $unpaidOrders,
+            'unpaidTotalCents' => $unpaidTotalCents,
             'paymentAccessAllowed' => $paymentAccessAllowed,
             'calendarDeleteSuccess' => $calendarDeleteSuccess,
             'calendarDeleteError' => $calendarDeleteError,
@@ -747,6 +749,54 @@ final class AppController
         return $this->redirect('/administration/outils', $request);
     }
 
+    #[Route('/commandes/regler-solde', name: 'order_balance_payment', methods: ['GET', 'POST'])]
+    public function orderBalancePayment(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $query = $this->pdo->prepare("SELECT o.*, (SELECT COALESCE(SUM(oi.quantity),0) FROM order_items oi WHERE oi.order_id = o.id) AS item_count FROM orders o WHERE o.user_id = ? AND o.payment_status <> 'paid' AND o.status NOT IN ('cancelled','refunded') ORDER BY o.created_at");
+        $query->execute([(int) $user['id']]);
+        $orders = $query->fetchAll();
+        if (!$orders) return $this->redirect('/tableau-de-bord', $request);
+        $totalCents = array_sum(array_map(static fn(array $order): int => (int) $order['total_cents'], $orders));
+        $betaBlocked = $this->stripePayments->mode() === 'test' && !$this->isPaymentBetaTester((int) $user['id']);
+        $billing = [
+            'buyer_type' => ($user['billing_type'] ?? 'individual') === 'business' ? 'company' : 'individual',
+            'buyer_company_name' => (string) ($user['billing_company_name'] ?? ''), 'buyer_siren' => (string) ($user['billing_siren'] ?? ''),
+            'buyer_vat_number' => (string) ($user['billing_vat_number'] ?? ''), 'buyer_phone' => (string) ($user['billing_phone'] ?? ''),
+            'buyer_address_line1' => (string) ($user['billing_address_line1'] ?? ''), 'buyer_address_line2' => (string) ($user['billing_address_line2'] ?? ''),
+            'buyer_postal_code' => (string) ($user['billing_postal_code'] ?? ''), 'buyer_city' => (string) ($user['billing_city'] ?? ''),
+            'buyer_region' => (string) ($user['billing_region'] ?? ''), 'buyer_country_code' => (string) ($user['billing_country_code'] ?: 'FR'),
+        ];
+        $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            if ($betaBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
+            foreach ($billing as $field => $default) $billing[$field] = trim((string) $request->request->get($field, $default));
+            $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual','company'], true) ? $billing['buyer_type'] : 'individual';
+            $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
+            if ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === '' || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === '')) {
+                $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
+            } else {
+                $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
+                    ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $user['id']]);
+                try {
+                    $url = $this->stripePayments->checkoutBalance((int) $user['id'], $billing, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'));
+                    return new Response('', 303, ['Location' => $url]);
+                } catch (\Throwable $exception) {
+                    if ($exception->getPrevious()) $this->errorReporter->report($exception->getPrevious(), $request);
+                    else $this->errorReporter->report($exception, $request);
+                    $paymentError = $exception->getMessage();
+                }
+            }
+        }
+        return $this->page($request, 'payment_balance', [
+            'user' => $user, 'orders' => $orders, 'totalCents' => $totalCents, 'billing' => $billing,
+            'paymentError' => $paymentError, 'paymentsConfigured' => $this->stripePayments->configured(),
+            'paymentMode' => $this->stripePayments->mode(), 'betaAccessBlocked' => $betaBlocked,
+        ]);
+    }
+
     #[Route('/commandes/{orderId}/paiement', name: 'order_payment', requirements: ['orderId' => '\\d+'], methods: ['GET', 'POST'])]
     public function orderPayment(int $orderId, Request $request): Response
     {
@@ -859,9 +909,19 @@ final class AppController
 
         $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
         $sessionId = trim((string) $request->query->get('session_id', ''));
+        $paymentOrderCount = 1;
+        $paymentAmountCents = (int) $order['total_cents'];
         if ($sessionId !== '') {
             try {
                 $this->stripePayments->confirmCheckoutReturn($orderId, (int) $user['id'], $sessionId, $baseUrl);
+                $summary = $this->pdo->prepare('SELECT p.id, p.amount_cents FROM payments p WHERE p.provider_checkout_id = ? AND p.order_id = ? LIMIT 1');
+                $summary->execute([$sessionId, $orderId]);
+                if ($payment = $summary->fetch()) {
+                    $paymentAmountCents = (int) $payment['amount_cents'];
+                    $count = $this->pdo->prepare('SELECT COUNT(*) FROM payment_order_allocations WHERE payment_id = ?');
+                    $count->execute([(int) $payment['id']]);
+                    $paymentOrderCount = max(1, (int) $count->fetchColumn());
+                }
                 $statement->execute([$orderId, (int) $user['id']]);
                 $order = $statement->fetch();
             } catch (\Throwable $exception) {
@@ -870,7 +930,7 @@ final class AppController
             }
         }
 
-        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
+        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'paymentOrderCount' => $paymentOrderCount, 'paymentAmountCents' => $paymentAmountCents, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
     }
 
     #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['POST'])]

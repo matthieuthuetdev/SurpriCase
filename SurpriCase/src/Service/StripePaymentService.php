@@ -37,6 +37,11 @@ final class StripePaymentService
     /** Expires any still-open Checkout Session before an unpaid calendar is removed. */
     public function expireOpenCheckoutSessions(int $orderId, int $userId): void
     {
+        $groupCheckout = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id = ? OR a.order_id = ?) AND p.provider = ? AND p.status IN ('creating','checkout_open') AND (p.order_id <> ? OR EXISTS (SELECT 1 FROM payment_order_allocations a2 WHERE a2.payment_id = p.id AND a2.order_id <> ?))");
+        $groupCheckout->execute([$orderId, $orderId, $this->provider(), $orderId, $orderId]);
+        if ((int) $groupCheckout->fetchColumn() > 0) {
+            throw new CalendarDeletionException('Une session de paiement inclut cette commande. Terminez ou laissez expirer le paiement avant de supprimer ce calendrier.');
+        }
         $query = $this->pdo->prepare("SELECT o.payment_status, p.id, p.provider_checkout_id, p.status FROM orders o LEFT JOIN payments p ON p.order_id = o.id AND p.provider = ? AND p.status IN ('creating', 'checkout_open') WHERE o.id = ? AND o.user_id = ? FOR UPDATE");
         $query->execute([$this->provider(), $orderId, $userId]);
         $attempts = $query->fetchAll();
@@ -109,6 +114,10 @@ final class StripePaymentService
             $query->execute([$orderId, $userId]);
             $order = $query->fetch();
             if (!$order) throw new \RuntimeException('Cette commande ne peut pas être payée.');
+
+            $groupedAttempt = $this->pdo->prepare("SELECT p.id FROM payment_order_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.order_id = ? AND p.order_id <> ? AND p.provider = ? AND p.status IN ('creating','checkout_open') LIMIT 1");
+            $groupedAttempt->execute([$orderId, $orderId, $provider]);
+            if ($groupedAttempt->fetchColumn()) throw new \RuntimeException('Cette commande fait partie d’un paiement groupé déjà en cours. Terminez-le ou attendez son expiration.');
 
             $query = $this->pdo->prepare("SELECT * FROM payments WHERE order_id = ? AND provider = ? AND status IN ('creating', 'checkout_open') ORDER BY id DESC LIMIT 1 FOR UPDATE");
             $query->execute([$orderId, $provider]);
@@ -194,6 +203,75 @@ final class StripePaymentService
                 throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration du compte et réessayez.', 0, $exception);
             }
 
+            $this->pdo->prepare("UPDATE payments SET provider_checkout_id = ?, status = 'checkout_open' WHERE id = ?")
+                ->execute([(string) $session->id, $paymentId]);
+            return (string) $session->url;
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+    }
+
+    /** Creates one Stripe Checkout for every currently unpaid order owned by the account. */
+    public function checkoutBalance(int $userId, array $billing, string $baseUrl): string
+    {
+        if (!$this->configured()) throw new \RuntimeException('Le paiement Stripe est désactivé ou sa configuration est incomplète.');
+        $this->pdo->beginTransaction();
+        try {
+            $query = $this->pdo->prepare("SELECT * FROM orders WHERE user_id = ? AND payment_status <> 'paid' AND status NOT IN ('cancelled','refunded') ORDER BY id FOR UPDATE");
+            $query->execute([$userId]);
+            $orders = $query->fetchAll();
+            if (!$orders) throw new \RuntimeException('Aucune commande impayée à régler.');
+            $orderIds = array_map(static fn(array $o): int => (int) $o['id'], $orders);
+            $marks = implode(',', array_fill(0, count($orderIds), '?'));
+            $this->pdo->prepare("UPDATE payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id SET p.status = 'failed', p.failure_code = 'checkout_timeout' WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status = 'creating' AND p.created_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE)")
+                ->execute(array_merge($orderIds, $orderIds));
+            $active = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status IN ('creating','checkout_open')");
+            $active->execute(array_merge($orderIds, $orderIds));
+            if ((int) $active->fetchColumn() > 0) throw new \RuntimeException('Un paiement est déjà en cours pour une de ces commandes. Terminez-le ou attendez son expiration avant de régler le solde.');
+            $itemQuery = $this->pdo->prepare("SELECT oi.*, o.order_reference FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.order_id IN ($marks) ORDER BY oi.id");
+            $itemQuery->execute($orderIds);
+            $items = $itemQuery->fetchAll();
+            $total = array_sum(array_map(static fn(array $o): int => (int) $o['total_cents'], $orders));
+            if ($total < 1) throw new \RuntimeException('Le solde de ces commandes est nul.');
+            $anchor = $orders[0];
+            $provider = $this->provider();
+            $idempotencyKey = hash('sha256', $userId.':balance:'.implode(',', $orderIds).':'.bin2hex(random_bytes(16)));
+            $this->pdo->prepare("INSERT INTO payments (order_id, provider, idempotency_key, status, amount_cents, currency) VALUES (?, ?, ?, 'creating', ?, 'EUR')")
+                ->execute([(int) $anchor['id'], $provider, $idempotencyKey, $total]);
+            $paymentId = (int) $this->pdo->lastInsertId();
+            $allocation = $this->pdo->prepare('INSERT INTO payment_order_allocations (payment_id, order_id, amount_cents) VALUES (?, ?, ?)');
+            foreach ($orders as $order) {
+                $allocation->execute([$paymentId, (int) $order['id'], (int) $order['total_cents']]);
+                $this->pdo->prepare("UPDATE orders SET payment_status = 'pending', buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ?")
+                    ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $order['id']]);
+            }
+            $this->pdo->commit();
+
+            $grouped = [];
+            foreach ($items as $item) {
+                $key = $item['product_code'].'|'.$item['description'].'|'.$item['unit_price_cents'];
+                if (!isset($grouped[$key])) $grouped[$key] = ['quantity' => 0, 'unit' => (int) $item['unit_price_cents'], 'name' => (string) $item['description']];
+                $grouped[$key]['quantity'] += (int) $item['quantity'];
+            }
+            $lineItems = [];
+            foreach ($grouped as $line) $lineItems[] = ['quantity' => $line['quantity'], 'price_data' => ['currency' => 'eur', 'unit_amount' => $line['unit'], 'product_data' => ['name' => $line['name']]]];
+            $metadata = ['surpricase_order_id' => (string) $anchor['id'], 'surpricase_order_reference' => (string) $anchor['order_reference'], 'surpricase_payment_id' => (string) $paymentId, 'surpricase_order_count' => (string) count($orders)];
+            try {
+                $session = $this->client()->checkout->sessions->create([
+                    'mode' => 'payment', 'locale' => 'fr', 'customer_email' => (string) $anchor['buyer_email'],
+                    'client_reference_id' => (string) $anchor['order_reference'], 'line_items' => $lineItems,
+                    'billing_address_collection' => 'auto',
+                    'success_url' => rtrim($baseUrl, '/').'/commandes/'.(int) $anchor['id'].'/retour?session_id={CHECKOUT_SESSION_ID}',
+                    'cancel_url' => rtrim($baseUrl, '/').'/commandes/'.(int) $anchor['id'].'/retour?annule=1',
+                    'payment_intent_data' => ['metadata' => $metadata], 'metadata' => $metadata,
+                ], ['idempotency_key' => $idempotencyKey]);
+            } catch (\Throwable $exception) {
+                $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'checkout_creation_failed', failure_message = ? WHERE id = ?")
+                    ->execute([mb_substr($exception->getMessage(), 0, 500), $paymentId]);
+                $this->pdo->prepare("UPDATE orders SET payment_status = 'failed' WHERE id IN ($marks) AND payment_status <> 'paid'")->execute($orderIds);
+                throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration et réessayez.', 0, $exception);
+            }
             $this->pdo->prepare("UPDATE payments SET provider_checkout_id = ?, status = 'checkout_open' WHERE id = ?")
                 ->execute([(string) $session->id, $paymentId]);
             return (string) $session->url;
@@ -335,12 +413,14 @@ final class StripePaymentService
                     ->execute([$paymentId]);
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'failed' WHERE id = ? AND payment_status <> 'paid'")
                     ->execute([(int) $payment['order_id']]);
+                $this->updateAllocatedOrderStatus($paymentId, 'failed');
                 $outcome = 'failed';
             } elseif ($eventType === 'checkout.session.expired' && $payment['status'] !== 'succeeded') {
                 $this->pdo->prepare("UPDATE payments SET status = 'expired' WHERE id = ? AND status <> 'succeeded'")
                     ->execute([$paymentId]);
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'expired' WHERE id = ? AND payment_status <> 'paid'")
                     ->execute([(int) $payment['order_id']]);
+                $this->updateAllocatedOrderStatus($paymentId, 'expired');
             }
 
             $this->pdo->prepare("UPDATE payment_events SET processing_status = 'processed', processed_at = CURRENT_TIMESTAMP WHERE id = ?")
@@ -362,8 +442,8 @@ final class StripePaymentService
         $paymentIntentId = is_string($paymentIntent) ? $paymentIntent : ($paymentIntent->id ?? null);
         $this->pdo->prepare("UPDATE payments SET status = 'succeeded', provider_payment_id = ?, paid_at = COALESCE(paid_at, CURRENT_TIMESTAMP), failure_code = NULL, failure_message = NULL WHERE id = ?")
             ->execute([$paymentIntentId, $paymentId]);
-        $this->pdo->prepare("UPDATE orders SET status = 'paid', payment_status = 'paid', buyer_phone = COALESCE(?, buyer_phone), buyer_address_line1 = COALESCE(?, buyer_address_line1), buyer_address_line2 = COALESCE(?, buyer_address_line2), buyer_postal_code = COALESCE(?, buyer_postal_code), buyer_city = COALESCE(?, buyer_city), buyer_region = COALESCE(?, buyer_region), buyer_country_code = COALESCE(?, buyer_country_code) WHERE id = ?")
-            ->execute([$customerDetails->phone ?? null, $billingAddress->line1 ?? null, $billingAddress->line2 ?? null, $billingAddress->postal_code ?? null, $billingAddress->city ?? null, $billingAddress->state ?? null, isset($billingAddress->country) ? strtoupper((string) $billingAddress->country) : null, $orderId]);
+        $this->pdo->prepare("UPDATE orders o JOIN (SELECT order_id FROM payment_order_allocations WHERE payment_id = ? UNION SELECT ?) paid ON paid.order_id = o.id SET o.status = 'paid', o.payment_status = 'paid', o.buyer_phone = COALESCE(?, o.buyer_phone), o.buyer_address_line1 = COALESCE(?, o.buyer_address_line1), o.buyer_address_line2 = COALESCE(?, o.buyer_address_line2), o.buyer_postal_code = COALESCE(?, o.buyer_postal_code), o.buyer_city = COALESCE(?, o.buyer_city), o.buyer_region = COALESCE(?, o.buyer_region), o.buyer_country_code = COALESCE(?, o.buyer_country_code)")
+            ->execute([$paymentId, $orderId, $customerDetails->phone ?? null, $billingAddress->line1 ?? null, $billingAddress->line2 ?? null, $billingAddress->postal_code ?? null, $billingAddress->city ?? null, $billingAddress->state ?? null, isset($billingAddress->country) ? strtoupper((string) $billingAddress->country) : null]);
     }
 
     private function notifyPaymentOutcome(int $paymentId, string $outcome, string $baseUrl): void
@@ -392,6 +472,13 @@ final class StripePaymentService
             $this->pdo->prepare("UPDATE payment_notifications SET status = 'failed', error_message = ? WHERE payment_id = ? AND outcome = ?")
                 ->execute([mb_substr($exception->getMessage(), 0, 500), $paymentId, $outcome]);
         }
+    }
+
+    private function updateAllocatedOrderStatus(int $paymentId, string $status): void
+    {
+        if (!in_array($status, ['failed', 'expired'], true)) return;
+        $statement = $this->pdo->prepare("UPDATE orders o JOIN payment_order_allocations a ON a.order_id = o.id SET o.payment_status = ? WHERE a.payment_id = ? AND o.payment_status <> 'paid'");
+        $statement->execute([$status, $paymentId]);
     }
 
     private function client(): StripeClient

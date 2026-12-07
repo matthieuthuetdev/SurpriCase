@@ -328,6 +328,15 @@ final class Database
                 UNIQUE KEY uniq_payment_provider_id (provider, provider_payment_id),
                 CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_order_allocations (
+                payment_id BIGINT UNSIGNED NOT NULL,
+                order_id BIGINT UNSIGNED NOT NULL,
+                amount_cents BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (payment_id, order_id),
+                INDEX idx_payment_allocations_order (order_id),
+                CONSTRAINT fk_payment_allocations_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE,
+                CONSTRAINT fk_payment_allocations_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS payment_events (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 payment_id BIGINT UNSIGNED NULL,
@@ -517,6 +526,7 @@ final class Database
         $this->backfillUnpaidLegacyCalendars();
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_11_orders_payments_invoices']);
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_payment_notifications']);
+        $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_grouped_order_payments']);
     }
 
     public function pdo(): PDO
