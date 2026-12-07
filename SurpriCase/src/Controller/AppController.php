@@ -396,12 +396,13 @@ final class AppController
         $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
         $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
         $paymentTestMode = $this->stripePayments->mode() === 'test';
-        $betaTesters = $paymentTestMode ? $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll() : [];
+        $betaTesters = $paymentTestMode ? $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, bt.status, bt.accepted_at, (SELECT submitted_at FROM payment_beta_feedback f WHERE f.user_id = bt.user_id) AS feedback_submitted_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, bt.status, bt.accepted_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll() : [];
+        $betaReport = $paymentTestMode ? $this->pdo->query('SELECT report, created_at, emailed_at, error_message FROM payment_beta_reports WHERE id = 1')->fetch() : false;
         $maintenanceResult = $request->getSession()->getFlashBag()->get('admin_maintenance');
 
         return $this->page($request, 'admin_tools', [
             'user' => $user, 'scheduledInvitations' => $scheduledInvitations, 'queuedInvitationCount' => $queuedInvitationCount,
-            'paymentTestMode' => $paymentTestMode, 'betaTesters' => $betaTesters,
+            'paymentTestMode' => $paymentTestMode, 'betaTesters' => $betaTesters, 'betaReport' => $betaReport ?: null,
             'invitationsSent' => $request->query->has('invitations_sent') ? (int) $request->query->get('invitations_sent') : null,
             'invitationsFailed' => (int) $request->query->get('invitations_failed', 0),
             'betaFeedback' => $request->getSession()->getFlashBag()->get('payment_beta')[0] ?? null,
@@ -534,8 +535,9 @@ final class AppController
         $paymentTestMode = $this->stripePayments->mode() === 'test';
         $betaTesters = [];
         if ($paymentTestMode) {
-            $betaTesters = $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll();
+            $betaTesters = $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, bt.status, bt.accepted_at, (SELECT submitted_at FROM payment_beta_feedback f WHERE f.user_id = bt.user_id) AS feedback_submitted_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, bt.status, bt.accepted_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll();
         }
+        $betaReport = $paymentTestMode ? $this->pdo->query('SELECT report, created_at, emailed_at, error_message FROM payment_beta_reports WHERE id = 1')->fetch() : false;
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
         if (!$request->isMethod('POST') && $draftSubject === '') {
@@ -557,6 +559,7 @@ final class AppController
             'queuedInvitationCount' => $queuedInvitationCount,
             'paymentTestMode' => $paymentTestMode,
             'betaTesters' => $betaTesters,
+            'betaReport' => $betaReport ?: null,
             'betaFeedback' => $request->getSession()->getFlashBag()->get('payment_beta')[0] ?? null,
             'draftSubject' => $draftSubject,
             'draftMessage' => $draftMessage,
@@ -594,17 +597,20 @@ final class AppController
                 if (!$betaUser) {
                     $flashType = 'danger';
                     $message = 'Aucun compte ne correspond à cette adresse. La personne doit d’abord créer son compte SurpriCase.';
-                } elseif ($this->isPaymentBetaTester((int) $betaUser['id'])) {
+                } elseif ($this->hasPaymentBetaInvitation((int) $betaUser['id'])) {
                     $flashType = 'warning';
                     $message = 'Cette personne participe déjà au programme bêta.';
                 } else {
-                    $this->pdo->prepare('INSERT INTO payment_beta_testers (user_id, added_by_user_id) VALUES (?, ?)')->execute([(int) $betaUser['id'], (int) $admin['id']]);
+                    $token = bin2hex(random_bytes(32));
+                    $this->pdo->prepare("INSERT INTO payment_beta_testers (user_id, added_by_user_id, status, invitation_token_hash) VALUES (?, ?, 'invited', ?)")->execute([(int) $betaUser['id'], (int) $admin['id'], hash('sha256', $token)]);
                     try {
                         $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
-                        $this->mailer->sendPaymentBetaInvitation($email, (string) $betaUser['first_name'], $baseUrl.'/mon-compte');
+                        $invitationUrl = $baseUrl.'/programme-beta/invitation/'.$token;
+                        $this->mailer->sendPaymentBetaDecision($email, (string) $betaUser['first_name'], $invitationUrl.'?decision=accept', $invitationUrl.'?decision=decline');
                         $this->pdo->prepare('UPDATE payment_beta_testers SET invitation_sent_at = CURRENT_TIMESTAMP WHERE user_id = ?')->execute([(int) $betaUser['id']]);
                         $message = 'Le compte a été ajouté au programme bêta et l’e-mail d’invitation a été envoyé.';
                     } catch (MailerException $exception) {
+                        $this->pdo->prepare('DELETE FROM payment_beta_testers WHERE user_id = ?')->execute([(int) $betaUser['id']]);
                         $flashType = 'warning';
                         $message = 'Le compte participe au programme bêta, mais l’e-mail n’a pas pu être envoyé : '.$exception->getMessage();
                     }
@@ -641,6 +647,11 @@ final class AppController
                     }
                 }
             }
+        } elseif ($action === 'report_retry') {
+            $this->generatePaymentBetaReport();
+            $report = $this->pdo->query('SELECT emailed_at, error_message FROM payment_beta_reports WHERE id = 1')->fetch();
+            $message = $report && $report['emailed_at'] ? 'Le rapport bêta a été envoyé à l’administrateur.' : 'Le rapport n’a pas pu être envoyé : '.($report['error_message'] ?? 'aucune réponse complète n’est encore disponible.');
+            if (!$report || !$report['emailed_at']) $flashType = 'warning';
         } else {
             $flashType = 'danger';
             $message = 'Action du programme bêta inconnue.';
@@ -649,6 +660,58 @@ final class AppController
         $request->getSession()->getFlashBag()->add('payment_beta', ['type' => $flashType, 'message' => $message]);
 
         return $this->redirect('/administration/outils', $request);
+    }
+
+    #[Route('/programme-beta/invitation/{token}', name: 'payment_beta_invitation', methods: ['GET', 'POST'])]
+    public function paymentBetaInvitation(Request $request, string $token): Response
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) return new Response('Cette invitation est invalide ou expirée.', 404);
+        $lookup = $this->pdo->prepare('SELECT bt.user_id, bt.status, u.first_name, u.email FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id WHERE bt.invitation_token_hash = ? LIMIT 1');
+        $lookup->execute([hash('sha256', $token)]);
+        $invitation = $lookup->fetch();
+        if (!$invitation) return new Response('Cette invitation est invalide ou expirée.', 404);
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $decision = (string) $request->request->get('decision');
+            if ($invitation['status'] === 'invited' && $decision === 'accept') {
+                $this->pdo->prepare("UPDATE payment_beta_testers SET status = 'accepted', accepted_at = CURRENT_TIMESTAMP WHERE user_id = ? AND status = 'invited'")->execute([(int) $invitation['user_id']]);
+                $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                $questionnaireUrl = $baseUrl.'/programme-beta/questionnaire/'.$token;
+                try { $this->mailer->sendPaymentBetaAccepted((string) $invitation['email'], (string) $invitation['first_name'], $questionnaireUrl, $this->hasProCalendar((int) $invitation['user_id'])); }
+                catch (MailerException $exception) { $this->errorReporter->report($exception, $request, 502); }
+                return $this->page($request, 'beta_invitation', ['invitation' => $invitation, 'decision' => 'accepted', 'notice' => null]);
+            }
+            if ($invitation['status'] === 'invited' && $decision === 'decline') {
+                $this->pdo->prepare("UPDATE payment_beta_testers SET status = 'declined', declined_at = CURRENT_TIMESTAMP WHERE user_id = ? AND status = 'invited'")->execute([(int) $invitation['user_id']]);
+                return $this->page($request, 'beta_invitation', ['invitation' => $invitation, 'decision' => 'declined', 'notice' => null]);
+            }
+        }
+        return $this->page($request, 'beta_invitation', ['invitation' => $invitation, 'decision' => $request->query->get('decision'), 'notice' => null]);
+    }
+
+    #[Route('/programme-beta/questionnaire/{token}', name: 'payment_beta_questionnaire', methods: ['GET', 'POST'])]
+    public function paymentBetaQuestionnaire(Request $request, string $token): Response
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) return new Response('Ce lien de questionnaire est invalide.', 404);
+        $lookup = $this->pdo->prepare("SELECT bt.user_id, bt.status, u.first_name, u.email, (SELECT submitted_at FROM payment_beta_feedback WHERE user_id = bt.user_id) AS submitted_at FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id WHERE bt.invitation_token_hash = ? LIMIT 1");
+        $lookup->execute([hash('sha256', $token)]);
+        $tester = $lookup->fetch();
+        if (!$tester || $tester['status'] !== 'accepted') return new Response('Le questionnaire est disponible uniquement après acceptation de l’invitation.', 403);
+        $error = null;
+        $answers = [];
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            if ($tester['submitted_at']) {
+                $error = 'Votre réponse a déjà été enregistrée. Merci !';
+            } else {
+                $answers = $this->validateBetaAnswers($request);
+                if ($answers instanceof Response) return $answers;
+                $this->pdo->prepare('INSERT INTO payment_beta_feedback (user_id, answers_json) VALUES (?, ?) ON DUPLICATE KEY UPDATE answers_json = VALUES(answers_json), submitted_at = CURRENT_TIMESTAMP')->execute([(int) $tester['user_id'], json_encode($answers, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+                $this->generatePaymentBetaReport();
+                return $this->page($request, 'beta_questionnaire', ['tester' => $tester, 'submitted' => true, 'error' => null, 'answers' => []]);
+            }
+        }
+        return $this->page($request, 'beta_questionnaire', ['tester' => $tester, 'submitted' => (bool) $tester['submitted_at'], 'error' => $error, 'answers' => $answers]);
     }
 
     #[Route('/administration/invitations-programmees/envoyer', name: 'admin_send_scheduled_invitations', methods: ['POST'])]
@@ -861,8 +924,17 @@ final class AppController
                     'paymentError' => 'Complétez les informations de facturation obligatoires avant de poursuivre.', 'billing' => $billing,
                 ]);
             }
-            $this->pdo->prepare('UPDATE orders SET buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?')
-                ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $orderId, $user['id']]);
+            $this->pdo->beginTransaction();
+            try {
+                $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
+                    ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $user['id']]);
+                $this->pdo->prepare('UPDATE orders SET buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?')
+                    ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $orderId, $user['id']]);
+                $this->pdo->commit();
+            } catch (\Throwable $exception) {
+                if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                throw $exception;
+            }
             $order = array_merge($order, $billing);
             try {
                 $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
@@ -933,18 +1005,28 @@ final class AppController
         return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'paymentOrderCount' => $paymentOrderCount, 'paymentAmountCents' => $paymentAmountCents, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
     }
 
-    #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['POST'])]
+    #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['GET', 'POST'])]
     public function stripeWebhook(Request $request): Response
     {
-        if ($request->headers->getInt('Content-Length') > 1048576) {
+        if (!$request->isMethod('POST')) {
+            return new Response('Stripe webhooks require POST.', 405, ['Allow' => 'POST']);
+        }
+
+        $contentLength = $request->headers->get('Content-Length');
+        if (is_string($contentLength) && ctype_digit($contentLength) && (int) $contentLength > 1048576) {
             return new Response('Webhook payload too large.', 413);
         }
 
         try {
+            $payload = $request->getContent();
+            if (strlen($payload) > 1048576) {
+                return new Response('Webhook payload too large.', 413);
+            }
             $this->stripePayments->handleWebhook(
-                $request->getContent(),
+                $payload,
                 (string) $request->headers->get('Stripe-Signature', ''),
                 $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'),
+                $request,
             );
         } catch (\UnexpectedValueException|\Stripe\Exception\SignatureVerificationException $exception) {
             return new Response('Invalid Stripe webhook.', 400);
@@ -2161,10 +2243,75 @@ final class AppController
 
     private function isPaymentBetaTester(int $userId): bool
     {
-        $statement = $this->pdo->prepare('SELECT 1 FROM payment_beta_testers WHERE user_id = ? LIMIT 1');
+        $statement = $this->pdo->prepare("SELECT 1 FROM payment_beta_testers WHERE user_id = ? AND status = 'accepted' LIMIT 1");
         $statement->execute([$userId]);
 
         return (bool) $statement->fetchColumn();
+    }
+
+    private function hasPaymentBetaInvitation(int $userId): bool
+    {
+        $statement = $this->pdo->prepare('SELECT 1 FROM payment_beta_testers WHERE user_id = ? LIMIT 1');
+        $statement->execute([$userId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function hasProCalendar(int $userId): bool
+    {
+        $statement = $this->pdo->prepare("SELECT 1 FROM calendars WHERE user_id = ? AND plan = 'pro' LIMIT 1");
+        $statement->execute([$userId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function validateBetaAnswers(Request $request): array|Response
+    {
+        $doneAllowed = ['calendar_create', 'direct_payment', 'account_payment', 'credit_purchase'];
+        $issueAllowed = ['none', 'order_summary', 'billing', 'stripe', 'confirmation', 'email', 'credits', 'other'];
+        $done = $request->request->all('tasks_done');
+        $issues = $request->request->all('issues');
+        if (count(array_diff($done, $doneAllowed)) || count(array_diff($issues, $issueAllowed))) {
+            return new Response('Réponse invalide.', 400);
+        }
+        $flow = (string) $request->request->get('flow_rating', '');
+        $ease = filter_var($request->request->get('ease_rating'), FILTER_VALIDATE_INT);
+        $comments = trim((string) $request->request->get('comments', ''));
+        $improvement = trim((string) $request->request->get('improvement', ''));
+        if (!in_array($flow, ['excellent', 'good', 'average', 'difficult', 'blocked'], true) || $ease === false || $ease < 1 || $ease > 5 || mb_strlen($comments) > 4000 || mb_strlen($improvement) > 2000) {
+            return new Response('Vérifiez les réponses du questionnaire.', 422);
+        }
+        return ['tasks_done' => array_values(array_unique($done)), 'flow_rating' => $flow, 'ease_rating' => $ease, 'issues' => array_values(array_unique($issues)), 'comments' => $comments, 'improvement' => $improvement];
+    }
+
+    private function generatePaymentBetaReport(): void
+    {
+        $accepted = (int) $this->pdo->query("SELECT COUNT(*) FROM payment_beta_testers WHERE status = 'accepted'")->fetchColumn();
+        $answered = (int) $this->pdo->query("SELECT COUNT(*) FROM payment_beta_feedback f JOIN payment_beta_testers bt ON bt.user_id = f.user_id WHERE bt.status = 'accepted'")->fetchColumn();
+        if ($accepted === 0 || $answered < $accepted) return;
+        $existing = $this->pdo->query('SELECT report, emailed_at FROM payment_beta_reports WHERE id = 1')->fetch();
+        if ($existing && $existing['emailed_at']) return;
+        $report = (string) ($existing['report'] ?? '');
+        if ($report === '') {
+            try {
+                $responses = $this->pdo->query("SELECT f.answers_json FROM payment_beta_feedback f JOIN payment_beta_testers bt ON bt.user_id = f.user_id WHERE bt.status = 'accepted' ORDER BY f.submitted_at")->fetchAll(PDO::FETCH_COLUMN);
+                $data = array_map(static fn (string $json): array => json_decode($json, true) ?: [], $responses);
+                $generated = $this->openAi->text(
+                    'Tu analyses les retours du programme bêta de paiement de SurpriCase. Rédige en français un rapport opérationnel concis avec : résumé, problèmes bloquants classés par fréquence et gravité, irritants, améliorations recommandées, et actions prioritaires. Distingue clairement les faits des interprétations. N’invente rien et précise quand les réponses ne permettent pas de conclure.',
+                    json_encode(['nombre_de_reponses' => count($data), 'reponses_anonymisees' => $data], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
+                );
+                $report = $generated['text'];
+                $this->pdo->prepare("INSERT INTO payment_beta_reports (id, report, created_at, emailed_at, error_message) VALUES (1, ?, CURRENT_TIMESTAMP, NULL, NULL) ON DUPLICATE KEY UPDATE report = VALUES(report), created_at = VALUES(created_at), error_message = NULL")->execute([$report]);
+            } catch (\Throwable $exception) {
+                $this->pdo->prepare("INSERT INTO payment_beta_reports (id, report, created_at, emailed_at, error_message) VALUES (1, '', CURRENT_TIMESTAMP, NULL, ?) ON DUPLICATE KEY UPDATE error_message = VALUES(error_message)")->execute([mb_substr($exception->getMessage(), 0, 500)]);
+                return;
+            }
+        }
+        try {
+            $adminEmail = strtolower(trim((string) ($_SERVER['NEWSLETTER_ADMIN_EMAIL'] ?? $_ENV['NEWSLETTER_ADMIN_EMAIL'] ?? 'mthuet.pro@gmail.com')));
+            $this->mailer->sendBetaReport($adminEmail, $report, $answered);
+            $this->pdo->prepare('UPDATE payment_beta_reports SET emailed_at = CURRENT_TIMESTAMP, error_message = NULL WHERE id = 1')->execute();
+        } catch (\Throwable $exception) {
+            $this->pdo->prepare('UPDATE payment_beta_reports SET error_message = ? WHERE id = 1')->execute([mb_substr($exception->getMessage(), 0, 500)]);
+        }
     }
 
     private function page(Request $request, string $template, array $data = []): Response

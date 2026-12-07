@@ -5,6 +5,7 @@ namespace App\Service;
 use PDO;
 use Stripe\StripeClient;
 use Stripe\Webhook;
+use Symfony\Component\HttpFoundation\Request;
 
 final class StripePaymentService
 {
@@ -319,13 +320,33 @@ final class StripePaymentService
     }
 
     /** Validates Stripe's signature, deduplicates events, updates state and sends one outcome email. */
-    public function handleWebhook(string $payload, string $signature, string $baseUrl): void
+    public function handleWebhook(string $payload, string $signature, string $baseUrl, ?Request $request = null): void
     {
         $secret = $this->setting('STRIPE_WEBHOOK_SECRET');
         if ($secret === '') throw new \RuntimeException('Stripe webhook secret is not configured.');
         $event = Webhook::constructEvent($payload, $signature, $secret);
         if ((bool) $event->livemode !== ($this->mode() === 'live')) {
             throw new \UnexpectedValueException('Stripe webhook mode does not match the configured payment mode.');
+        }
+        if ($request !== null) {
+            $object = $event->data->object;
+            $metadata = $object->metadata ?? null;
+            $paymentId = (int) ($metadata->surpricase_payment_id ?? 0);
+            $orderId = (int) ($metadata->surpricase_order_id ?? 0);
+            $accountQuery = null;
+            if ($paymentId > 0 && $orderId > 0) {
+                $accountQuery = $this->pdo->prepare('SELECT u.id FROM payments p JOIN orders o ON o.id = p.order_id JOIN users u ON u.id = o.user_id WHERE p.id = ? AND p.order_id = ? LIMIT 1');
+                $accountQuery->execute([$paymentId, $orderId]);
+            } else {
+                $checkoutId = (string) ($object->id ?? '');
+                if ($checkoutId !== '' && preg_match('/^cs_(?:test|live)_/', $checkoutId)) {
+                    $accountQuery = $this->pdo->prepare('SELECT u.id FROM payments p JOIN orders o ON o.id = p.order_id JOIN users u ON u.id = o.user_id WHERE p.provider_checkout_id = ? LIMIT 1');
+                    $accountQuery->execute([$checkoutId]);
+                }
+            }
+            if ($accountQuery && ($accountId = $accountQuery->fetchColumn())) {
+                $request->attributes->set('_surpricase_verified_error_user_id', (int) $accountId);
+            }
         }
         $eventId = (string) $event->id;
         $eventType = (string) $event->type;
@@ -460,8 +481,16 @@ final class StripePaymentService
         $query->execute([$paymentId]);
         $order = $query->fetch();
         if (!$order) return;
-        $lines = $this->pdo->prepare('SELECT description, quantity, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
-        $lines->execute([(int) $order['order_id']]);
+        $allocated = $this->pdo->prepare('SELECT order_id FROM payment_order_allocations WHERE payment_id = ?');
+        $allocated->execute([$paymentId]);
+        $orderIds = array_map('intval', $allocated->fetchAll(PDO::FETCH_COLUMN));
+        if (!$orderIds) $orderIds = [(int) $order['order_id']];
+        $marks = implode(',', array_fill(0, count($orderIds), '?'));
+        $lines = $this->pdo->prepare("SELECT description, SUM(quantity) AS quantity, SUM(total_cents) AS total_cents FROM order_items WHERE order_id IN ($marks) GROUP BY description ORDER BY MIN(id)");
+        $lines->execute($orderIds);
+        $amount = $this->pdo->prepare('SELECT amount_cents FROM payments WHERE id = ?');
+        $amount->execute([$paymentId]);
+        $order['total_cents'] = (int) $amount->fetchColumn();
         try {
             $path = $outcome === 'succeeded' ? '/tableau-de-bord' : '/commandes/'.(int) $order['order_id'].'/paiement';
             $this->mailer->sendPaymentStatus((string) $order['buyer_email'], $order, $lines->fetchAll(), $outcome === 'succeeded', $this->mode() === 'test', rtrim($baseUrl, '/').$path);

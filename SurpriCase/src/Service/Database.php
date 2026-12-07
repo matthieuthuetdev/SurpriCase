@@ -56,9 +56,26 @@ final class Database
                 user_id INT UNSIGNED NOT NULL PRIMARY KEY,
                 added_by_user_id INT UNSIGNED NOT NULL,
                 invitation_sent_at DATETIME NULL,
+                invitation_token_hash CHAR(64) CHARACTER SET ascii NULL,
+                status ENUM('invited','accepted','declined') NOT NULL DEFAULT 'accepted',
+                accepted_at DATETIME NULL,
+                declined_at DATETIME NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 CONSTRAINT fk_payment_beta_tester_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_payment_beta_tester_admin FOREIGN KEY (added_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_beta_feedback (
+                user_id INT UNSIGNED NOT NULL PRIMARY KEY,
+                answers_json LONGTEXT NOT NULL,
+                submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT fk_payment_beta_feedback_user FOREIGN KEY (user_id) REFERENCES payment_beta_testers(user_id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_beta_reports (
+                id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+                report LONGTEXT NOT NULL,
+                created_at DATETIME NOT NULL,
+                emailed_at DATETIME NULL,
+                error_message VARCHAR(500) NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS calendars (
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -456,6 +473,11 @@ final class Database
         foreach ($schema as $statement) {
             $this->pdo->exec($statement);
         }
+
+        $this->ensureColumn('payment_beta_testers', 'invitation_token_hash', 'CHAR(64) CHARACTER SET ascii NULL');
+        $this->ensureColumn('payment_beta_testers', 'status', "ENUM('invited','accepted','declined') NOT NULL DEFAULT 'accepted'");
+        $this->ensureColumn('payment_beta_testers', 'accepted_at', 'DATETIME NULL');
+        $this->ensureColumn('payment_beta_testers', 'declined_at', 'DATETIME NULL');
 
         $this->ensureColumn('calendar_recipients', 'order_item_id', 'BIGINT UNSIGNED NULL');
         $this->pdo->exec('UPDATE calendar_recipients cr JOIN calendars c ON c.id = cr.calendar_id SET cr.order_item_id = c.order_item_id WHERE cr.order_item_id IS NULL');
