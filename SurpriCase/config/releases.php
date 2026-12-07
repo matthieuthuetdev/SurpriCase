@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.7.1',
+    'current' => '1.7.2',
     'releases' => [
+        [
+            'version' => '1.7.2',
+            'date' => '2026-12-07',
+            'summary' => 'L’adresse de facturation n’est plus obligatoire dans Stripe Checkout ; SurpriCase la recueille déjà avant le paiement.',
+        ],
         [
             'version' => '1.7.1',
             'date' => '2026-12-07',

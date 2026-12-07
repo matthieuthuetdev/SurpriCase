@@ -116,7 +116,7 @@ final class StripePaymentService
                     'customer_email' => (string) $order['buyer_email'],
                     'client_reference_id' => (string) $order['order_reference'],
                     'line_items' => $lineItems,
-                    'billing_address_collection' => 'required',
+                    'billing_address_collection' => 'auto',
                     'success_url' => rtrim($baseUrl, '/').'/commandes/'.$orderId.'/retour?session_id={CHECKOUT_SESSION_ID}',
                     'cancel_url' => rtrim($baseUrl, '/').'/commandes/'.$orderId.'/retour?annule=1',
                     'payment_intent_data' => [
