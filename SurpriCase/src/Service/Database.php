@@ -52,6 +52,14 @@ final class Database
                 email VARCHAR(254) NOT NULL UNIQUE,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_beta_testers (
+                user_id INT UNSIGNED NOT NULL PRIMARY KEY,
+                added_by_user_id INT UNSIGNED NOT NULL,
+                invitation_sent_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT fk_payment_beta_tester_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_payment_beta_tester_admin FOREIGN KEY (added_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS calendars (
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 user_id INT UNSIGNED NOT NULL,
@@ -334,6 +342,20 @@ final class Database
                 INDEX idx_payment_events_payment (payment_id),
                 CONSTRAINT fk_payment_events_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS payment_notifications (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                payment_id BIGINT UNSIGNED NOT NULL,
+                outcome VARCHAR(20) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                error_message VARCHAR(500) NULL,
+                sent_at DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_payment_notification (payment_id, outcome),
+                INDEX idx_payment_notification_status (status),
+                CONSTRAINT fk_payment_notification_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS invoices (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 order_id BIGINT UNSIGNED NOT NULL,
@@ -494,6 +516,7 @@ final class Database
         $this->pdo->exec("INSERT IGNORE INTO days (calendar_id, day_number, message, image_path) SELECT id, 25, '', '' FROM calendars");
         $this->backfillUnpaidLegacyCalendars();
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_11_orders_payments_invoices']);
+        $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_payment_notifications']);
     }
 
     public function pdo(): PDO

@@ -1,27 +1,42 @@
-<div class="row justify-content-center">
-  <div class="col-lg-8">
-    <section class="form-card payment-unavailable-card text-center">
-      <p class="eyebrow">Commande <?= $e($order['order_reference']) ?></p>
-      <h1 class="h2">Régler ma commande</h1>
-      <?php if (!empty($paymentError)): ?><div class="alert alert-danger text-start"><?= $e($paymentError) ?></div><?php endif ?>
-      <?php if (!empty($_GET['annule'])): ?><div class="alert alert-info text-start">Le paiement a été annulé. Votre commande est toujours disponible et vous pourrez réessayer.</div><?php endif ?>
-      <?php if (!empty($paymentsConfigured)): ?>
-        <p class="text-secondary">Le paiement est traité sur la page sécurisée de Stripe. <?= ($paymentMode ?? 'test') === 'test' ? 'Le mode test ne débite pas de vrai argent.' : '' ?></p>
-      <?php else: ?>
-        <p class="text-secondary">Le paiement Stripe n’est pas encore configuré sur ce serveur. Aucun débit ne sera effectué. Une fois les clés Stripe de test et le webhook configurés, ce bouton ouvrira la page de paiement sécurisée.</p>
-      <?php endif ?>
-      <div class="payment-order-summary text-start">
-        <?php foreach ($items as $item): ?>
-          <div class="d-flex justify-content-between gap-3 py-2 border-bottom"><span><?= $e($item['description']) ?><?= (int) $item['quantity'] > 1 ? ' × '.(int) $item['quantity'] : '' ?></span><strong><?= number_format(((int) $item['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div>
-        <?php endforeach ?>
-        <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total</strong><strong><?= number_format(((int) $order['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div>
-      </div>
-      <?php if (!empty($paymentsConfigured)): ?>
-        <form class="mt-4" method="post" action="<?= $e($url('/commandes/'.(int) $order['id'].'/paiement')) ?>"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-love btn-lg" type="submit">Continuer vers le paiement Stripe <?= ($paymentMode ?? 'test') === 'test' ? '(test)' : '' ?></button></form>
-      <?php else: ?>
-        <button class="btn btn-love btn-lg mt-4" type="button" disabled>Paiement temporairement indisponible</button>
-      <?php endif ?>
-      <p class="mt-3 mb-0"><a class="link-love" href="<?= $e($url('/tableau-de-bord')) ?>">Retour à mes calendriers</a></p>
-    </section>
-  </div>
-</div>
+<div class="row justify-content-center"><div class="col-xl-9">
+  <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><p class="eyebrow">Récapitulatif de votre commande</p><h1 class="h2 mb-1">Vérifiez votre commande avant le paiement</h1><p class="text-secondary mb-0">Commande <?= $e($order['order_reference']) ?></p></div><a class="btn btn-outline-love" href="<?= $e($url('/offres')) ?>">Modifier ma sélection</a></div>
+  <?php if (!empty($paymentError)): ?><div class="alert alert-danger"><?= $e($paymentError) ?></div><?php endif ?>
+  <?php if (!empty($betaAccessBlocked)): ?><div class="alert alert-info">Les paiements de test sont réservés aux bêta-testeurs invités par SurpriCase.</div><?php endif ?>
+  <?php if (!empty($_GET['annule'])): ?><div class="alert alert-info">Le paiement a été annulé. La commande reste disponible et vous pouvez réessayer.</div><?php endif ?>
+  <section class="form-card mb-4"><h2 class="h5">Offres sélectionnées</h2><div class="payment-order-summary">
+    <?php foreach ($summaryItems as $item): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom"><span><?= $e($item['description']) ?> · <?= (int) $item['quantity'] ?> calendrier(s)</span><strong><?= number_format(((int) $item['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div><?php endforeach ?>
+    <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total de la commande</strong><strong><?= number_format(((int) $order['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div>
+  </div></section>
+  <form class="form-card" method="post" action="<?= $e($url('/commandes/'.(int) $order['id'].'/paiement')) ?>">
+    <input type="hidden" name="_token" value="<?= $e($token) ?>">
+    <h2 class="h5">Informations de facturation</h2><p class="text-secondary">Vérifiez ces informations avant de poursuivre vers Stripe. Elles serviront à préparer votre facture.</p>
+    <div class="row g-3">
+      <div class="col-md-6"><label class="form-label">Nom</label><input class="form-control" value="<?= $e($order['buyer_first_name'].' '.$order['buyer_last_name']) ?>" readonly></div>
+      <div class="col-md-6"><label class="form-label">Adresse e-mail</label><input class="form-control" value="<?= $e($order['buyer_email']) ?>" readonly></div>
+      <div class="col-12"><label class="form-label" for="buyer-type">Type de facturation</label><select class="form-select" id="buyer-type" name="buyer_type"><option value="individual" <?= ($billing['buyer_type'] ?? 'individual') === 'individual' ? 'selected' : '' ?>>Particulier</option><option value="company" <?= ($billing['buyer_type'] ?? '') === 'company' ? 'selected' : '' ?>>Entreprise</option></select></div>
+      <div class="col-md-6" data-company-field><label class="form-label" for="buyer-company">Nom de l’entreprise</label><input class="form-control" id="buyer-company" name="buyer_company_name" maxlength="190" value="<?= $e($billing['buyer_company_name'] ?? '') ?>"></div>
+      <div class="col-md-3" data-company-field><label class="form-label" for="buyer-siren">SIREN</label><input class="form-control" id="buyer-siren" name="buyer_siren" maxlength="9" value="<?= $e($billing['buyer_siren'] ?? '') ?>"></div>
+      <div class="col-md-3" data-company-field><label class="form-label" for="buyer-vat">N° de TVA</label><input class="form-control" id="buyer-vat" name="buyer_vat_number" maxlength="32" value="<?= $e($billing['buyer_vat_number'] ?? '') ?>"></div>
+      <div class="col-md-6"><label class="form-label" for="buyer-phone">Téléphone</label><input class="form-control" id="buyer-phone" name="buyer_phone" type="tel" maxlength="40" value="<?= $e($billing['buyer_phone'] ?? '') ?>"></div>
+      <div class="col-md-6"><label class="form-label" for="buyer-country">Pays (code à deux lettres)</label><input class="form-control text-uppercase" id="buyer-country" name="buyer_country_code" maxlength="2" pattern="[A-Za-z]{2}" required value="<?= $e($billing['buyer_country_code'] ?? 'FR') ?>"></div>
+      <div class="col-12"><label class="form-label" for="buyer-address">Adresse</label><input class="form-control" id="buyer-address" name="buyer_address_line1" maxlength="255" required value="<?= $e($billing['buyer_address_line1'] ?? '') ?>"></div>
+      <div class="col-12"><label class="form-label" for="buyer-address2">Complément d’adresse (facultatif)</label><input class="form-control" id="buyer-address2" name="buyer_address_line2" maxlength="255" value="<?= $e($billing['buyer_address_line2'] ?? '') ?>"></div>
+      <div class="col-md-4"><label class="form-label" for="buyer-postal">Code postal</label><input class="form-control" id="buyer-postal" name="buyer_postal_code" maxlength="32" required value="<?= $e($billing['buyer_postal_code'] ?? '') ?>"></div>
+      <div class="col-md-5"><label class="form-label" for="buyer-city">Ville</label><input class="form-control" id="buyer-city" name="buyer_city" maxlength="120" required value="<?= $e($billing['buyer_city'] ?? '') ?>"></div>
+      <div class="col-md-3"><label class="form-label" for="buyer-region">Région / département</label><input class="form-control" id="buyer-region" name="buyer_region" maxlength="120" value="<?= $e($billing['buyer_region'] ?? '') ?>"></div>
+    </div>
+    <div class="alert alert-light border mt-4 mb-0">
+      <?php if (($paymentMode ?? 'test') === 'test'): ?><strong>Environnement de test :</strong> aucun argent réel ne sera prélevé et aucune facture commerciale ne sera émise pour un paiement fictif. Lorsque les paiements réels seront ouverts, la facture sera envoyée par e-mail sous 24 à 48 h après confirmation du paiement.
+      <?php else: ?>Après confirmation du paiement par Stripe, votre facture vous sera envoyée par e-mail sous 24 à 48 h.<?php endif ?>
+    </div>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4"><a class="btn btn-outline-love" href="<?= $e($url('/tableau-de-bord')) ?>">Revenir à mes calendriers</a>
+      <?php if (!empty($betaAccessBlocked)): ?><button class="btn btn-love btn-lg" type="button" disabled>Paiement réservé aux bêta-testeurs</button>
+      <?php elseif (!empty($paymentsConfigured)): ?><button class="btn btn-love btn-lg" type="submit">Valider et payer sur Stripe <?= ($paymentMode ?? 'test') === 'test' ? '(test)' : '' ?></button>
+      <?php else: ?><button class="btn btn-love btn-lg" type="button" disabled>Paiement temporairement indisponible</button><?php endif ?>
+    </div>
+    <?php if (empty($paymentsConfigured) && empty($betaAccessBlocked)): ?><p class="small text-secondary mt-3 mb-0">Le paiement Stripe n’est pas encore configuré. Votre commande reste enregistrée et aucun débit ne sera effectué.</p><?php endif ?>
+  </form>
+</div></div>
+<script>
+(()=>{const type=document.querySelector('#buyer-type');const fields=document.querySelectorAll('[data-company-field]');const update=()=>fields.forEach(field=>{field.hidden=type.value!=='company';const input=field.querySelector('input');if(input)input.required=type.value==='company'&&input.id==='buyer-company';});type?.addEventListener('change',update);update();})();
+</script>

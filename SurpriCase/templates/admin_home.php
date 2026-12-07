@@ -1,0 +1,8 @@
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4"><div><p class="eyebrow">Espace sécurisé</p><h1 class="h2 mb-1">Administration SurpriCase</h1><p class="text-secondary mb-0">Choisissez une rubrique pour gérer votre site.</p></div><a class="btn btn-outline-love" href="<?= $e($url('/mon-compte')) ?>">Mon compte</a></div>
+<?php include __DIR__.'/admin_nav.php' ?>
+<div class="row g-3">
+  <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/statistiques')) ?>"><p class="eyebrow">Activité</p><h2 class="h4">Statistiques</h2><p class="text-secondary mb-0">Commandes, chiffre d’affaires, formules et usage de l’IA.</p></a></div>
+  <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/paiements')) ?>"><p class="eyebrow">Commandes</p><h2 class="h4">Paiements et factures</h2><p class="text-secondary mb-0">Consulter les tentatives de paiement et préparer les factures.</p></a></div>
+  <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/newsletter')) ?>"><p class="eyebrow">Communication</p><h2 class="h4">Newsletters</h2><p class="text-secondary mb-0">Rédiger, prévisualiser et envoyer une newsletter.</p></a></div>
+  <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/outils')) ?>"><p class="eyebrow">Gestion</p><h2 class="h4">Outils et programme bêta</h2><p class="text-secondary mb-0">Gérer les bêta-testeurs, les invitations programmées et les mises à jour.</p></a></div>
+</div>

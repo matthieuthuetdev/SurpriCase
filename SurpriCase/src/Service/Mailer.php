@@ -97,6 +97,71 @@ final class Mailer
         }
     }
 
+    public function sendPaymentBetaInvitation(string $recipient, string $firstName, string $accountUrl): void
+    {
+        foreach ([$firstName, $accountUrl] as $value) {
+            if (!mb_check_encoding($value, 'UTF-8') || str_contains($value, "\u{FFFD}")) {
+                throw new MailerException('Le message d’invitation contient un problème d’encodage.');
+            }
+        }
+
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $safeFirstName = $escape($firstName);
+        $safeAccountUrl = $escape($accountUrl);
+        $html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+            .'<body style="margin:0;padding:32px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden">'
+            .'<tr><td style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase · Programme bêta</td></tr><tr><td style="padding:30px">'
+            .'<h1 style="margin:0 0 18px;font-size:25px;line-height:1.3;color:#30282a">Invitation au test des paiements</h1>'
+            .'<p style="font-size:16px;line-height:1.65">Bonjour '.$safeFirstName.',</p>'
+            .'<p style="font-size:16px;line-height:1.65">Vous avez été ajouté(e) au programme bêta de SurpriCase. Vous pouvez essayer le parcours de paiement avant son ouverture à tous les utilisateurs.</p>'
+            .'<div style="margin:22px 0;padding:18px;border:1px solid #eadfda;border-radius:12px;background:#fbf8f6"><strong>Important : les paiements sont fictifs.</strong><br>Le site utilise Stripe en mode test. Aucun argent réel ne sera prélevé. N’utilisez pas les coordonnées d’une vraie carte bancaire.</div>'
+            .'<h2 style="margin:24px 0 10px;font-size:18px;color:#30282a">Carte de test Stripe</h2>'
+            .'<table role="presentation" cellspacing="0" cellpadding="7" style="font-size:15px"><tr><td><strong>Numéro</strong></td><td><code>4242 4242 4242 4242</code></td></tr><tr><td><strong>Expiration</strong></td><td>Une date future, par exemple <code>12/34</code></td></tr><tr><td><strong>CVC</strong></td><td>N’importe quels 3 chiffres</td></tr></table>'
+            .'<p style="font-size:14px;line-height:1.6;color:#61575a">À la fin du programme bêta, les commandes de test et les calendriers associés seront remis en statut « paiement à régler ». Il n’y aura aucun prélèvement automatique. Vous pourrez régler une commande lorsque le paiement réel sera ouvert.</p>'
+            .'<p style="text-align:center;margin:28px 0"><a href="'.$safeAccountUrl.'" style="display:inline-block;padding:14px 24px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Accéder à mon compte</a></p>'
+            .'<p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#61575a">Merci pour votre aide,<br><strong>L’équipe SurpriCase</strong></p></td></tr></table>'
+            .'<p style="margin:18px auto 0;max-width:620px;text-align:center;font-size:12px;color:#8a7d80">E-mail automatique envoyé dans le cadre du programme bêta SurpriCase.</p></body></html>';
+        $text = "Bonjour $firstName,\n\nVous avez été ajouté(e) au programme bêta de SurpriCase afin de tester le parcours de paiement avant son ouverture à tous.\n\nIMPORTANT : les paiements sont fictifs. Stripe est en mode test et aucun argent réel ne sera prélevé. N’utilisez pas les coordonnées d’une vraie carte bancaire.\n\nCarte de test Stripe :\nNuméro : 4242 4242 4242 4242\nExpiration : une date future, par exemple 12/34\nCVC : n’importe quels 3 chiffres\n\nÀ la fin du programme bêta, les commandes de test et les calendriers associés seront remis en statut « paiement à régler ». Aucun prélèvement automatique ne sera effectué. Vous pourrez régler une commande lorsque le paiement réel sera ouvert.\n\nAccéder à mon compte : $accountUrl\n\nMerci pour votre aide,\nL’équipe SurpriCase";
+
+        $this->send($recipient, 'Invitation au programme bêta des paiements SurpriCase', $text, $html);
+    }
+
+    public function sendPaymentStatus(string $recipient, array $order, array $items, bool $succeeded, bool $testMode, string $paymentUrl): void
+    {
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $firstName = trim((string) ($order['buyer_first_name'] ?? ''));
+        $safeFirstName = $escape($firstName !== '' ? $firstName : 'bonjour');
+        $safeReference = $escape((string) ($order['order_reference'] ?? ''));
+        $safePaymentUrl = $escape($paymentUrl);
+        $amount = number_format(((int) ($order['total_cents'] ?? 0)) / 100, 2, ',', ' ');
+        $title = $succeeded ? 'Paiement confirmé' : 'Paiement non abouti';
+        $subject = $succeeded ? 'Paiement confirmé · SurpriCase' : 'Votre paiement SurpriCase n’a pas abouti';
+        $rows = '';
+        $textRows = [];
+        foreach ($items as $item) {
+            $description = (string) ($item['description'] ?? 'Calendrier SurpriCase');
+            $quantity = (int) ($item['quantity'] ?? 1);
+            $lineTotal = number_format(((int) ($item['total_cents'] ?? 0)) / 100, 2, ',', ' ');
+            $rows .= '<tr><td style="padding:8px 0;border-bottom:1px solid #eee">'.$escape($description).' × '.$quantity.'</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right">'.$lineTotal.'&nbsp;€</td></tr>';
+            $textRows[] = '- '.$description.' × '.$quantity.' : '.$lineTotal.' €';
+        }
+
+        if ($succeeded) {
+            $message = $testMode
+                ? 'Le paiement de test a été confirmé par Stripe. Aucun argent réel ne sera prélevé. En mode de paiement réel, votre facture sera envoyée par e-mail dans les 24 à 48 heures suivant la confirmation.'
+                : 'Votre paiement a été confirmé par Stripe. Votre facture sera envoyée par e-mail dans les 24 à 48 heures.';
+            $bodyText = "Bonjour $firstName,\n\nVotre paiement pour la commande $safeReference est confirmé.\n\n".implode("\n", $textRows)."\nTotal : $amount €\n\n$message\n\nVous pouvez retrouver vos calendriers dans votre compte SurpriCase.\n\nÀ bientôt,\nL’équipe SurpriCase";
+            $action = '<p style="text-align:center;margin:26px 0"><a href="'.$safePaymentUrl.'" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Accéder à mes calendriers</a></p>';
+        } else {
+            $message = 'Stripe n’a pas confirmé le paiement de cette tentative. Vous pouvez vérifier votre moyen de paiement puis réessayer depuis votre compte.';
+            $bodyText = "Bonjour $firstName,\n\nLe paiement de la commande $safeReference n’a pas abouti. Aucun calendrier n’a été activé par cette tentative.\n\n$message\n\nRéessayer : $paymentUrl\n\nÀ bientôt,\nL’équipe SurpriCase";
+            $action = '<p style="text-align:center;margin:26px 0"><a href="'.$safePaymentUrl.'" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Réessayer le paiement</a></p>';
+        }
+
+        $html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:28px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden"><tr><td style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</td></tr><tr><td style="padding:30px"><p style="margin:0 0 10px;color:#9e3447;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase">Commande '.$safeReference.'</p><h1 style="margin:0 0 18px;font-size:25px;line-height:1.3">'.$escape($title).'</h1><p>Bonjour '.$safeFirstName.',</p><p style="font-size:15px;line-height:1.65">'.$escape($message).'</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:20px;font-size:14px">'.$rows.'<tr><td style="padding-top:12px"><strong>Total</strong></td><td style="padding-top:12px;text-align:right"><strong>'.$amount.'&nbsp;€</strong></td></tr></table>'.$action.'<p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#61575a">À bientôt,<br><strong>L’équipe SurpriCase</strong></p></td></tr></table><p style="margin:16px auto 0;max-width:620px;text-align:center;font-size:12px;color:#8a7d80">E-mail automatique de SurpriCase. Ne répondez pas à ce message.</p></body></html>';
+        $this->send($recipient, $subject, $bodyText, $html);
+    }
+
     public function send(string $recipient, string $subject, string $body, ?string $htmlBody = null): void
     {
         $dsn = $this->setting('MAILER_DSN');

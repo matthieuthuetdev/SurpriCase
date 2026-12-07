@@ -27,7 +27,7 @@ php bin/console app:newsletter:send "Une nouveauté" "Le site propose désormais
 
 ## État des offres
 
-Les achats créent les calendriers immédiatement et enregistrent le prix en centimes dans une commande. Stripe Checkout est intégré en paiement unique : les données de carte sont saisies sur la page hébergée par Stripe, jamais sur SurpriCase. La commande ne devient payée qu’après vérification et traitement d’un webhook Stripe signé. Le succès du navigateur ne suffit pas à valider un paiement. Les factures applicatives ne sont pas encore émises; configurez d’abord les informations légales du vendeur et le régime de TVA.
+Après la saisie des destinataires, SurpriCase crée la commande et affiche son récapitulatif ainsi que les informations de facturation à vérifier. Le bouton « Valider et payer » ouvre Stripe Checkout, qui héberge la saisie des coordonnées bancaires. La commande devient payée lorsque Stripe confirme le règlement (webhook signé ou vérification serveur de la session de retour), sans attendre le versement ultérieur des fonds sur le compte bancaire. Un e-mail confirme la réussite ou l’échec signalé par Stripe. La page d’administration conserve l’historique des tentatives et ouvre une fiche de préparation de facture avec les coordonnées à copier. L’émission et l’envoi du document restent manuels jusqu’à la configuration complète des informations légales du vendeur et de la fiscalité. En environnement test, les paiements sont fictifs et aucune facture commerciale ne doit être émise.
 
 ### Paiements de test Stripe
 
@@ -40,7 +40,7 @@ STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 ```
 
-Pour les tests en local, installez Stripe CLI puis lancez `stripe listen --forward-to http://localhost/SurpriCase/SurpriCase/public/stripe/webhook` (adaptez le chemin au dossier servi par Apache). Copiez le secret `whsec_...` affiché par la CLI dans `.env.local`. Sur le site en ligne, créez un endpoint webhook en mode test vers `https://surpricase.fr/stripe/webhook` et abonnez-le aux événements `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` et `checkout.session.expired`. Les secrets test et live sont distincts. Le code de cette version refuse les clés live : le mode réel restera bloqué tant que le vendeur, la fiscalité et l’émission des factures ne seront pas configurés et validés.
+Pour les tests en local, installez Stripe CLI puis lancez `stripe listen --forward-to http://localhost/SurpriCase/SurpriCase/public/stripe/webhook` (adaptez le chemin au dossier servi par Apache). Copiez le secret `whsec_...` affiché par la CLI dans `.env.local`. Sur le site en ligne, l’endpoint en mode test doit pointer vers `https://surpricase.fr/stripe/webhook` et écouter `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` et `payment_intent.payment_failed`. Ajoutez ce dernier événement à la destination Stripe existante pour recevoir les e-mails d’échec des paiements par carte. Les secrets test et live sont distincts. Le code refuse les clés live : le mode réel restera bloqué tant que le vendeur, la fiscalité et l’émission des factures ne seront pas configurés et validés.
 
 ## Préparation à la mise en ligne
 

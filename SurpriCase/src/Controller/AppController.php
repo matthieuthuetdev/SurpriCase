@@ -196,7 +196,9 @@ final class AppController
         $statement->execute([$user['id']]);
         $unpaidOrders = $statement->fetchAll();
 
-        return $this->page($request, 'dashboard', ['user' => $user, 'calendars' => $calendars, 'unpaidOrders' => $unpaidOrders]);
+        $paymentAccessAllowed = $this->stripePayments->mode() !== 'test' || $this->isPaymentBetaTester((int) $user['id']);
+
+        return $this->page($request, 'dashboard', ['user' => $user, 'calendars' => $calendars, 'unpaidOrders' => $unpaidOrders, 'paymentAccessAllowed' => $paymentAccessAllowed]);
     }
 
     #[Route('/mon-compte', name: 'account', methods: ['GET'])]
@@ -221,6 +223,7 @@ final class AppController
             'calendarCount' => $calendarCount,
             'newsletterSubscribed' => $newsletterSubscribed,
             'isNewsletterAdmin' => $this->isNewsletterAdmin($user),
+            'paymentAccessAllowed' => $this->stripePayments->mode() !== 'test' || $this->isPaymentBetaTester((int) $user['id']),
         ]);
     }
 
@@ -240,6 +243,96 @@ final class AppController
             ->execute([$user['email'], $user['id']]);
 
         return $this->redirect('/mon-compte?newsletter=unsubscribe', $request);
+    }
+
+    #[Route('/administration', name: 'admin_home', methods: ['GET'])]
+    public function adminHome(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        return $this->page($request, 'admin_home', ['user' => $user]);
+    }
+
+    #[Route('/administration/statistiques', name: 'admin_statistics', methods: ['GET'])]
+    public function adminStatistics(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $stats = [
+            'calendar_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM calendars')->fetchColumn(),
+            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'test_order_count' => (int) $this->pdo->query("SELECT COUNT(DISTINCT p.order_id) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.provider = 'stripe_test' AND p.status = 'succeeded' AND o.status NOT IN ('cancelled','refunded')")->fetchColumn(),
+            'pending_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
+            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'test_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(p.amount_cents),0) FROM payments p WHERE p.provider = 'stripe_test' AND p.status = 'succeeded'")->fetchColumn(),
+            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
+        ];
+        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
+        $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
+
+        return $this->page($request, 'admin_statistics', compact('user', 'stats', 'planStats', 'aiUsage', 'aiCostEstimateUsdMicros'));
+    }
+
+    #[Route('/administration/paiements', name: 'admin_payments', methods: ['GET'])]
+    public function adminPayments(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $payments = $this->pdo->query("SELECT p.id AS payment_id, p.order_id, p.provider, p.status AS payment_attempt_status, p.amount_cents, p.currency, p.failure_code, p.created_at AS payment_created_at, p.paid_at, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM payments p JOIN orders o ON o.id = p.order_id ORDER BY p.id DESC LIMIT 250")->fetchAll();
+
+        return $this->page($request, 'admin_payments', ['user' => $user, 'payments' => $payments]);
+    }
+
+    #[Route('/administration/paiements/{orderId}/facture', name: 'admin_invoice_prepare', requirements: ['orderId' => '\\d+'], methods: ['GET'])]
+    public function adminInvoicePrepare(int $orderId, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $query = $this->pdo->prepare("SELECT o.* FROM orders o WHERE o.id = ? AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded')");
+        $query->execute([$orderId]);
+        $order = $query->fetch();
+        if (!$order) return new Response('Facture disponible uniquement pour une commande payée.', 404);
+        $query = $this->pdo->prepare('SELECT description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
+        $query->execute([$orderId]);
+        $items = $query->fetchAll();
+        $query = $this->pdo->prepare("SELECT provider FROM payments WHERE order_id = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1");
+        $query->execute([$orderId]);
+        $provider = (string) $query->fetchColumn();
+
+        return $this->page($request, 'admin_invoice_prepare', ['user' => $user, 'order' => $order, 'items' => $items, 'isTestPayment' => $provider === 'stripe_test']);
+    }
+
+    #[Route('/administration/outils', name: 'admin_tools', methods: ['GET'])]
+    public function adminTools(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+        $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
+        $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
+        $paymentTestMode = $this->stripePayments->mode() === 'test';
+        $betaTesters = $paymentTestMode ? $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll() : [];
+        $maintenanceResult = $request->getSession()->getFlashBag()->get('admin_maintenance');
+
+        return $this->page($request, 'admin_tools', [
+            'user' => $user, 'scheduledInvitations' => $scheduledInvitations, 'queuedInvitationCount' => $queuedInvitationCount,
+            'paymentTestMode' => $paymentTestMode, 'betaTesters' => $betaTesters,
+            'invitationsSent' => $request->query->has('invitations_sent') ? (int) $request->query->get('invitations_sent') : null,
+            'invitationsFailed' => (int) $request->query->get('invitations_failed', 0),
+            'betaFeedback' => $request->getSession()->getFlashBag()->get('payment_beta')[0] ?? null,
+            'maintenanceResult' => $maintenanceResult ? $maintenanceResult[array_key_last($maintenanceResult)] : null,
+        ]);
     }
 
     #[Route('/administration/newsletter', name: 'newsletter_admin', methods: ['GET', 'POST'])]
@@ -363,6 +456,11 @@ final class AppController
         $campaigns = $this->pdo->query('SELECT id, subject, status, recipient_count, sent_count, failed_count, created_at, sent_at FROM newsletter_campaigns ORDER BY id DESC LIMIT 30')->fetchAll();
         $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
         $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
+        $paymentTestMode = $this->stripePayments->mode() === 'test';
+        $betaTesters = [];
+        if ($paymentTestMode) {
+            $betaTesters = $this->pdo->query('SELECT bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS calendar_count FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id LEFT JOIN calendars c ON c.user_id = u.id GROUP BY bt.user_id, bt.created_at, bt.invitation_sent_at, u.first_name, u.last_name, u.email ORDER BY bt.created_at DESC')->fetchAll();
+        }
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
         if (!$request->isMethod('POST') && $draftSubject === '') {
@@ -382,6 +480,9 @@ final class AppController
             'campaigns' => $campaigns,
             'scheduledInvitations' => $scheduledInvitations,
             'queuedInvitationCount' => $queuedInvitationCount,
+            'paymentTestMode' => $paymentTestMode,
+            'betaTesters' => $betaTesters,
+            'betaFeedback' => $request->getSession()->getFlashBag()->get('payment_beta')[0] ?? null,
             'draftSubject' => $draftSubject,
             'draftMessage' => $draftMessage,
             'aiPrompt' => $aiPrompt,
@@ -390,6 +491,89 @@ final class AppController
             'aiCostEstimateUsdMicros' => $aiCostEstimateUsdMicros,
             'maintenanceResult' => $maintenanceResult ? $maintenanceResult[array_key_last($maintenanceResult)] : null,
         ]);
+    }
+
+    #[Route('/administration/beta-testeurs', name: 'admin_payment_beta_testers', methods: ['POST'])]
+    public function managePaymentBetaTester(Request $request): Response
+    {
+        $admin = $this->requireUser($request);
+        if ($admin instanceof Response) return $admin;
+        if (!$this->isNewsletterAdmin($admin)) return new Response('Page introuvable.', 404);
+        $this->checkCsrf($request);
+        if ($this->stripePayments->mode() !== 'test') return new Response('La gestion du programme bêta est réservée au mode test Stripe.', 409);
+
+        $action = (string) $request->request->get('action', '');
+        $userId = (int) $request->request->get('user_id', 0);
+        $flashType = 'success';
+        $message = '';
+
+        if ($action === 'add') {
+            $email = mb_strtolower(trim((string) $request->request->get('email')));
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $flashType = 'danger';
+                $message = 'Saisissez une adresse e-mail valide.';
+            } else {
+                $statement = $this->pdo->prepare('SELECT id, first_name FROM users WHERE email = ?');
+                $statement->execute([$email]);
+                $betaUser = $statement->fetch();
+                if (!$betaUser) {
+                    $flashType = 'danger';
+                    $message = 'Aucun compte ne correspond à cette adresse. La personne doit d’abord créer son compte SurpriCase.';
+                } elseif ($this->isPaymentBetaTester((int) $betaUser['id'])) {
+                    $flashType = 'warning';
+                    $message = 'Cette personne participe déjà au programme bêta.';
+                } else {
+                    $this->pdo->prepare('INSERT INTO payment_beta_testers (user_id, added_by_user_id) VALUES (?, ?)')->execute([(int) $betaUser['id'], (int) $admin['id']]);
+                    try {
+                        $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                        $this->mailer->sendPaymentBetaInvitation($email, (string) $betaUser['first_name'], $baseUrl.'/mon-compte');
+                        $this->pdo->prepare('UPDATE payment_beta_testers SET invitation_sent_at = CURRENT_TIMESTAMP WHERE user_id = ?')->execute([(int) $betaUser['id']]);
+                        $message = 'Le compte a été ajouté au programme bêta et l’e-mail d’invitation a été envoyé.';
+                    } catch (MailerException $exception) {
+                        $flashType = 'warning';
+                        $message = 'Le compte participe au programme bêta, mais l’e-mail n’a pas pu être envoyé : '.$exception->getMessage();
+                    }
+                }
+            }
+        } elseif ($action === 'remove' && $userId > 0) {
+            $this->pdo->prepare('DELETE FROM payment_beta_testers WHERE user_id = ?')->execute([$userId]);
+            $message = 'Le compte a été retiré du programme bêta. Ses commandes et paiements de test restent dans l’historique.';
+        } elseif ($action === 'reset' && $userId > 0) {
+            if (!$this->isPaymentBetaTester($userId)) {
+                $flashType = 'danger';
+                $message = 'Ce compte ne figure pas parmi les bêta-testeurs actifs.';
+            } else {
+                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider <> 'stripe_test' AND p.status = 'succeeded'");
+                $realPaid->execute([$userId]);
+                if ((int) $realPaid->fetchColumn() > 0) {
+                    $flashType = 'danger';
+                    $message = 'Réinitialisation refusée : ce compte possède un paiement réel confirmé.';
+                } else {
+                    $this->pdo->beginTransaction();
+                    try {
+                        $calendarCount = $this->pdo->prepare('SELECT COUNT(*) FROM calendars WHERE user_id = ?');
+                        $calendarCount->execute([$userId]);
+                        $calendarCount = (int) $calendarCount->fetchColumn();
+                        $this->pdo->prepare("UPDATE payments p JOIN orders o ON o.id = p.order_id SET p.status = 'test_reset', p.failure_code = 'beta_program_reset', p.failure_message = 'Statut de test réinitialisé par l’administration' WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe_test' AND p.status IN ('creating','checkout_open','succeeded')")->execute([$userId]);
+                        $resetOrders = $this->pdo->prepare("UPDATE orders SET status = 'awaiting_payment', payment_status = 'not_started' WHERE user_id = ? AND status NOT IN ('cancelled','refunded') AND payment_status NOT IN ('cancelled','refunded')");
+                        $resetOrders->execute([$userId]);
+                        $orderCount = $resetOrders->rowCount();
+                        $this->pdo->commit();
+                        $message = sprintf('%d calendrier(s) et %d commande(s) de ce compte sont maintenant en attente de paiement. Aucun paiement ne sera déclenché automatiquement.', $calendarCount, (int) $orderCount);
+                    } catch (\Throwable $exception) {
+                        if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                        throw $exception;
+                    }
+                }
+            }
+        } else {
+            $flashType = 'danger';
+            $message = 'Action du programme bêta inconnue.';
+        }
+
+        $request->getSession()->getFlashBag()->add('payment_beta', ['type' => $flashType, 'message' => $message]);
+
+        return $this->redirect('/administration/outils', $request);
     }
 
     #[Route('/administration/invitations-programmees/envoyer', name: 'admin_send_scheduled_invitations', methods: ['POST'])]
@@ -402,7 +586,7 @@ final class AppController
 
         $result = $this->scheduledInvitations->sendQueued(true);
 
-        return $this->redirect('/administration/newsletter?invitations_sent='.$result['sent'].'&invitations_failed='.$result['failed'], $request);
+        return $this->redirect('/administration/outils?invitations_sent='.$result['sent'].'&invitations_failed='.$result['failed'], $request);
     }
 
     #[Route('/administration/maintenance/mise-a-jour', name: 'admin_update_application', methods: ['POST'])]
@@ -419,7 +603,7 @@ final class AppController
                 'success' => false,
                 'output' => 'Le dépôt Git est introuvable dans le dossier parent de Symfony.',
             ]);
-            return $this->redirect('/administration/newsletter', $request);
+            return $this->redirect('/administration/outils', $request);
         }
 
         $lockPath = $this->projectDir.'/var/admin-update.lock';
@@ -430,7 +614,7 @@ final class AppController
                 'success' => false,
                 'output' => 'Une mise à jour est déjà en cours.',
             ]);
-            return $this->redirect('/administration/newsletter', $request);
+            return $this->redirect('/administration/outils', $request);
         }
 
         try {
@@ -465,7 +649,7 @@ final class AppController
             fclose($lock);
         }
 
-        return $this->redirect('/administration/newsletter', $request);
+        return $this->redirect('/administration/outils', $request);
     }
 
     #[Route('/commandes/{orderId}/paiement', name: 'order_payment', requirements: ['orderId' => '\\d+'], methods: ['GET', 'POST'])]
@@ -485,10 +669,56 @@ final class AppController
         $statement = $this->pdo->prepare('SELECT product_code, description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $statement->execute([$orderId]);
         $items = $statement->fetchAll();
+        $summaryItems = [];
+        foreach ($items as $item) {
+            $key = (string) $item['product_code'].'|'.(string) $item['description'];
+            if (!isset($summaryItems[$key])) {
+                $summaryItems[$key] = ['description' => $item['description'], 'quantity' => 0, 'total_cents' => 0];
+            }
+            $summaryItems[$key]['quantity'] += (int) $item['quantity'];
+            $summaryItems[$key]['total_cents'] += (int) $item['total_cents'];
+        }
         $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
+        $paymentMode = $this->stripePayments->mode();
+        $betaTester = $this->isPaymentBetaTester((int) $user['id']);
+        $betaAccessBlocked = $paymentMode === 'test' && !$betaTester;
+        $billing = [
+            'buyer_type' => in_array(($order['buyer_type'] ?? ''), ['business', 'company'], true) ? 'company' : 'individual',
+            'buyer_company_name' => (string) ($order['buyer_company_name'] ?? ''),
+            'buyer_siren' => (string) ($order['buyer_siren'] ?? ''),
+            'buyer_vat_number' => (string) ($order['buyer_vat_number'] ?? ''),
+            'buyer_phone' => (string) ($order['buyer_phone'] ?? ''),
+            'buyer_address_line1' => (string) ($order['buyer_address_line1'] ?? ''),
+            'buyer_address_line2' => (string) ($order['buyer_address_line2'] ?? ''),
+            'buyer_postal_code' => (string) ($order['buyer_postal_code'] ?? ''),
+            'buyer_city' => (string) ($order['buyer_city'] ?? ''),
+            'buyer_region' => (string) ($order['buyer_region'] ?? ''),
+            'buyer_country_code' => (string) ($order['buyer_country_code'] ?: 'FR'),
+        ];
 
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
+            if ($betaAccessBlocked) {
+                return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
+            }
+            foreach ($billing as $field => $default) {
+                $billing[$field] = trim((string) $request->request->get($field, $default));
+            }
+            $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual', 'company'], true) ? $billing['buyer_type'] : 'individual';
+            $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
+            if ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === ''
+                || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code'])
+                || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === '')) {
+                return $this->page($request, 'payment_unavailable', [
+                    'user' => $user, 'order' => $order, 'items' => $items, 'summaryItems' => array_values($summaryItems),
+                    'paymentsEnabled' => $this->stripePayments->enabled(), 'paymentsConfigured' => $this->stripePayments->configured(),
+                    'paymentMode' => $paymentMode, 'betaTester' => $betaTester, 'betaAccessBlocked' => $betaAccessBlocked,
+                    'paymentError' => 'Complétez les informations de facturation obligatoires avant de poursuivre.', 'billing' => $billing,
+                ]);
+            }
+            $this->pdo->prepare('UPDATE orders SET buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?')
+                ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $orderId, $user['id']]);
+            $order = array_merge($order, $billing);
             try {
                 $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
                 $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl);
@@ -506,10 +736,14 @@ final class AppController
             'user' => $user,
             'order' => $order,
             'items' => $items,
+            'summaryItems' => array_values($summaryItems),
             'paymentsEnabled' => $this->stripePayments->enabled(),
             'paymentsConfigured' => $this->stripePayments->configured(),
-            'paymentMode' => $this->stripePayments->mode(),
+            'paymentMode' => $paymentMode,
+            'betaTester' => $betaTester,
+            'betaAccessBlocked' => $betaAccessBlocked,
             'paymentError' => $paymentError,
+            'billing' => $billing,
         ]);
     }
 
@@ -519,12 +753,24 @@ final class AppController
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
 
-        $statement = $this->pdo->prepare('SELECT order_reference, payment_status, total_cents FROM orders WHERE id = ? AND user_id = ?');
+        $statement = $this->pdo->prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?');
         $statement->execute([$orderId, (int) $user['id']]);
         $order = $statement->fetch();
         if (!$order) return new Response('Commande introuvable.', 404);
 
-        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId]);
+        $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+        $sessionId = trim((string) $request->query->get('session_id', ''));
+        if ($sessionId !== '') {
+            try {
+                $this->stripePayments->confirmCheckoutReturn($orderId, (int) $user['id'], $sessionId, $baseUrl);
+                $statement->execute([$orderId, (int) $user['id']]);
+                $order = $statement->fetch();
+            } catch (\Throwable $exception) {
+                error_log('Stripe Checkout return confirmation failed: '.$exception->getMessage());
+            }
+        }
+
+        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
     }
 
     #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['POST'])]
@@ -538,6 +784,7 @@ final class AppController
             $this->stripePayments->handleWebhook(
                 $request->getContent(),
                 (string) $request->headers->get('Stripe-Signature', ''),
+                $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'),
             );
         } catch (\UnexpectedValueException|\Stripe\Exception\SignatureVerificationException $exception) {
             return new Response('Invalid Stripe webhook.', 400);
@@ -1295,7 +1542,7 @@ final class AppController
 
         $request->getSession()->remove('purchase_cart');
         $request->getSession()->remove('purchase_mode');
-        return $this->redirect('/tableau-de-bord?created='.count($items), $request);
+        return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
     }
     #[Route('/newsletter', name: 'newsletter', methods: ['GET', 'POST'])]
     public function newsletter(Request $request): Response
@@ -1728,6 +1975,14 @@ final class AppController
         $adminEmail = strtolower(trim((string) ($_SERVER['NEWSLETTER_ADMIN_EMAIL'] ?? $_ENV['NEWSLETTER_ADMIN_EMAIL'] ?? 'mthuet.pro@gmail.com')));
 
         return strtolower((string) $user['email']) === $adminEmail;
+    }
+
+    private function isPaymentBetaTester(int $userId): bool
+    {
+        $statement = $this->pdo->prepare('SELECT 1 FROM payment_beta_testers WHERE user_id = ? LIMIT 1');
+        $statement->execute([$userId]);
+
+        return (bool) $statement->fetchColumn();
     }
 
     private function page(Request $request, string $template, array $data = []): Response

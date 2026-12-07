@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.5.0',
+    'current' => '1.6.0',
     'releases' => [
+        [
+            'version' => '1.6.0',
+            'date' => '2026-12-07',
+            'summary' => 'Ajout du récapitulatif et des confirmations de paiement par e-mail, de l’historique des paiements et de rubriques d’administration séparées, avec gestion des bêta-testeurs.',
+        ],
         [
             'version' => '1.5.0',
             'date' => '2026-12-06',
