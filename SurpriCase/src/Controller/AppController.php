@@ -3,6 +3,7 @@
 namespace App\Controller;
 
 use App\Service\Database;
+use App\Service\ErrorReporter;
 use App\Service\AiCreditService;
 use App\Service\Mailer;
 use App\Service\MailerException;
@@ -29,7 +30,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private ErrorReporter $errorReporter, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -380,6 +381,7 @@ final class AppController
                         $aiBalance = $this->aiCredits->balance((int) $user['id']);
                         $notice = 'Brouillon généré. Relisez-le et enregistrez-le avant tout envoi.';
                     } catch (\Throwable $exception) {
+                        $this->errorReporter->report($exception, $request, 502);
                         $this->aiCredits->refund((int) $user['id'], 1, 'newsletter_draft');
                         $aiBalance = $this->aiCredits->balance((int) $user['id']);
                         $error = 'La rédaction IA a échoué : '.$exception->getMessage();
@@ -640,6 +642,7 @@ final class AppController
                 'output' => mb_substr(trim($output), 0, 12000),
             ]);
         } catch (\Throwable $exception) {
+            $this->errorReporter->report($exception, $request);
             $request->getSession()->getFlashBag()->add('admin_maintenance', [
                 'success' => false,
                 'output' => mb_substr($exception->getMessage(), 0, 2000),
@@ -724,9 +727,13 @@ final class AppController
                 $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl);
                 return new Response('', 303, ['Location' => $checkoutUrl]);
             } catch (\RuntimeException $exception) {
+                if ($exception->getPrevious() !== null) {
+                    $this->errorReporter->report($exception->getPrevious(), $request);
+                }
                 $request->getSession()->getFlashBag()->add('payment_error', $exception->getMessage());
                 return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
             } catch (\Throwable $exception) {
+                $this->errorReporter->report($exception, $request);
                 $request->getSession()->getFlashBag()->add('payment_error', 'Le paiement n’a pas pu être préparé. Réessayez dans quelques instants.');
                 return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
             }
@@ -766,6 +773,7 @@ final class AppController
                 $statement->execute([$orderId, (int) $user['id']]);
                 $order = $statement->fetch();
             } catch (\Throwable $exception) {
+                $this->errorReporter->report($exception, $request);
                 error_log('Stripe Checkout return confirmation failed: '.$exception->getMessage());
             }
         }
@@ -789,6 +797,7 @@ final class AppController
         } catch (\UnexpectedValueException|\Stripe\Exception\SignatureVerificationException $exception) {
             return new Response('Invalid Stripe webhook.', 400);
         } catch (\Throwable $exception) {
+            $this->errorReporter->report($exception, $request, 500);
             return new Response('Stripe webhook processing failed.', 500);
         }
 
@@ -1059,6 +1068,7 @@ final class AppController
             $this->aiCredits->logUsage((int) $user['id'], 'invitation_email', $result, $calendarId);
             return $this->json(['text' => $result['text'], 'balance' => $this->aiCredits->balance((int) $user['id'])]);
         } catch (\Throwable $exception) {
+            $this->errorReporter->report($exception, $request, 502);
             $this->aiCredits->refund((int) $user['id'], $charge, 'invitation_email', $calendarId);
             return $this->json(['error' => $exception->getMessage(), 'balance' => $this->aiCredits->balance((int) $user['id'])], 502);
         }
@@ -1232,6 +1242,7 @@ final class AppController
             $this->aiCredits->logUsage((int) $user['id'], 'case_correction', $result, $calendarId);
             return $this->json(['text' => $result['text'], 'balance' => $this->aiCredits->balance((int) $user['id'])]);
         } catch (\Throwable $exception) {
+            $this->errorReporter->report($exception, $request, 502);
             $this->aiCredits->refund((int) $user['id'], $charge, 'case_correction', $calendarId);
             return $this->json(['error' => $exception->getMessage(), 'balance' => $this->aiCredits->balance((int) $user['id'])], 502);
         }
@@ -1259,6 +1270,7 @@ final class AppController
             $this->aiCredits->logUsage((int) $user['id'], 'case_image', $result, $calendarId);
             return $this->json(['image' => '/uploads/'.$name, 'balance' => $this->aiCredits->balance((int) $user['id'])]);
         } catch (\Throwable $exception) {
+            $this->errorReporter->report($exception, $request, 502);
             $this->aiCredits->refund((int) $user['id'], $charge, 'case_image', $calendarId);
             return $this->json(['error' => $exception->getMessage(), 'balance' => $this->aiCredits->balance((int) $user['id'])], 502);
         }

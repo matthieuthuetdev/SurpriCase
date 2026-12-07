@@ -135,7 +135,7 @@ final class StripePaymentService
             } catch (\Throwable $exception) {
                 $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'checkout_creation_failed', failure_message = ? WHERE id = ?")
                     ->execute([mb_substr($exception->getMessage(), 0, 500), $paymentId]);
-                throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration du compte et réessayez.');
+                throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration du compte et réessayez.', 0, $exception);
             }
 
             $this->pdo->prepare("UPDATE payments SET provider_checkout_id = ?, status = 'checkout_open' WHERE id = ?")

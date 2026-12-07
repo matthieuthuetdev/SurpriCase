@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.6.0',
+    'current' => '1.7.0',
     'releases' => [
+        [
+            'version' => '1.7.0',
+            'date' => '2026-12-07',
+            'summary' => 'Ajout des alertes e-mail privées pour les erreurs serveur, avec limitation des notifications répétées et désactivation du mode debug public.',
+        ],
         [
             'version' => '1.6.0',
             'date' => '2026-12-07',
