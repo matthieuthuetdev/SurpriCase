@@ -8,7 +8,8 @@ framework:
         - '^127\.0\.0\.1$'
 
     # Note that the session will be started ONLY if you read or write from it.
-    session: true
+    session:
+        name: SURPRICASESESSID
 
     #esi: true
     #fragments: true
