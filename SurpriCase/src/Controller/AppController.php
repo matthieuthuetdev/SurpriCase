@@ -301,6 +301,71 @@ final class AppController
         ]);
     }
 
+    #[Route('/credits-ia', name: 'ai_credit_purchase', methods: ['GET', 'POST'])]
+    public function aiCreditPurchase(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $userId = (int) $user['id'];
+        if (!$this->canBuyAiCredits($userId)) return new Response('La recharge de crédits IA est réservée aux bêta-testeurs acceptés qui possèdent un calendrier Pro.', 403);
+
+        $balance = $this->aiCredits->syncProCalendarGrants($userId);
+        $paymentError = null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $creditCents = (int) $request->request->get('credit_cents', 0);
+            if (!in_array($creditCents, [500, 1000, 2000], true)) {
+                $paymentError = 'Choisissez une recharge proposée.';
+            } elseif (!$this->stripePayments->configured()) {
+                $paymentError = 'Le paiement de test Stripe n’est pas configuré pour le moment.';
+            } else {
+                try {
+                    $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                    $url = $this->stripePayments->checkoutAiCredits($userId, $creditCents, $baseUrl);
+                    return new Response('', 303, ['Location' => $url]);
+                } catch (\Throwable $exception) {
+                    $this->errorReporter->report($exception->getPrevious() ?? $exception, $request);
+                    $paymentError = 'La recharge n’a pas pu être préparée. Réessayez dans quelques instants.';
+                }
+            }
+        }
+
+        return $this->page($request, 'ai_credit_purchase', [
+            'user' => $user,
+            'balance' => $balance,
+            'paymentError' => $paymentError,
+            'paymentsConfigured' => $this->stripePayments->configured(),
+            'packages' => [500 => ['credit' => 500, 'fee' => 100, 'total' => 600], 1000 => ['credit' => 1000, 'fee' => 200, 'total' => 1200], 2000 => ['credit' => 2000, 'fee' => 400, 'total' => 2400]],
+        ]);
+    }
+
+    #[Route('/credits-ia/retour', name: 'ai_credit_purchase_return', methods: ['GET'])]
+    public function aiCreditPurchaseReturn(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->canBuyAiCredits((int) $user['id'])) return new Response('Accès réservé aux bêta-testeurs Pro.', 403);
+
+        $status = 'pending';
+        $error = null;
+        if ($request->query->getBoolean('annule')) {
+            $status = 'cancelled';
+        } else {
+            $sessionId = trim((string) $request->query->get('session_id', ''));
+            if ($sessionId !== '') {
+                try {
+                    $status = $this->stripePayments->confirmAiCreditCheckoutReturn((int) $user['id'], $sessionId) ?? 'not_found';
+                } catch (\Throwable $exception) {
+                    $this->errorReporter->report($exception, $request);
+                    $status = 'error';
+                    $error = 'Stripe n’a pas pu confirmer cette recharge. Si le paiement apparaît comme réussi, vérifiez votre solde dans quelques instants.';
+                }
+            }
+        }
+        $balance = $this->aiCredits->balance((int) $user['id']);
+        return $this->page($request, 'ai_credit_return', ['user' => $user, 'status' => $status, 'balance' => $balance, 'error' => $error]);
+    }
+
     #[Route('/mon-compte/newsletter', name: 'account_newsletter', methods: ['POST'])]
     public function accountNewsletter(Request $request): Response
     {
@@ -565,6 +630,7 @@ final class AppController
             'draftMessage' => $draftMessage,
             'aiPrompt' => $aiPrompt,
             'aiBalance' => $aiBalance,
+            'canBuyAiCredits' => $this->canBuyAiCredits((int) $user['id']),
             'aiUsage' => $aiUsage,
             'aiCostEstimateUsdMicros' => $aiCostEstimateUsdMicros,
             'maintenanceResult' => $maintenanceResult ? $maintenanceResult[array_key_last($maintenanceResult)] : null,
@@ -655,11 +721,15 @@ final class AppController
                         $calendarCount->execute([$userId]);
                         $calendarCount = (int) $calendarCount->fetchColumn();
                         $this->pdo->prepare("UPDATE payments p JOIN orders o ON o.id = p.order_id SET p.status = 'test_reset', p.failure_code = 'beta_program_reset', p.failure_message = 'Statut de test réinitialisé par l’administration' WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe_test' AND p.status IN ('creating','checkout_open','succeeded')")->execute([$userId]);
+                        $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'test_reset', failure_code = 'beta_program_reset' WHERE user_id = ? AND provider = 'stripe_test' AND status IN ('creating','checkout_open','succeeded')")->execute([$userId]);
+                        // Remove top-up value from the test balance. Remaining Pro grants and
+                        // actual usage stay in the ledger, so no purchased test credits linger.
+                        $this->pdo->prepare("UPDATE ai_credit_accounts a SET a.balance_cents = GREATEST((SELECT COALESCE(SUM(t.amount_cents), 0) FROM ai_credit_transactions t WHERE t.user_id = a.user_id AND t.event_type <> 'purchase'), 0) WHERE a.user_id = ?")->execute([$userId]);
                         $resetOrders = $this->pdo->prepare("UPDATE orders SET status = 'awaiting_payment', payment_status = 'not_started' WHERE user_id = ? AND status NOT IN ('cancelled','refunded') AND payment_status NOT IN ('cancelled','refunded')");
                         $resetOrders->execute([$userId]);
                         $orderCount = $resetOrders->rowCount();
                         $this->pdo->commit();
-                        $message = sprintf('%d calendrier(s) et %d commande(s) de ce compte sont maintenant en attente de paiement. Aucun paiement ne sera déclenché automatiquement.', $calendarCount, (int) $orderCount);
+                        $message = sprintf('%d calendrier(s), %d commande(s) et les recharges IA de test de ce compte ont été réinitialisés. Les crédits achetés pendant la bêta ont été retirés.', $calendarCount, (int) $orderCount);
                     } catch (\Throwable $exception) {
                         if ($this->pdo->inTransaction()) $this->pdo->rollBack();
                         throw $exception;
@@ -1352,6 +1422,7 @@ final class AppController
         $uploadWarningCount = max(0, (int) $request->query->get('upload_warning', 0));
 
         $aiBalance = $calendar['plan'] === 'pro' ? $this->aiCredits->syncProCalendarGrants((int) $user['id']) : 0;
+        $canBuyAiCredits = $calendar['plan'] === 'pro' && $this->canBuyAiCredits((int) $user['id']);
 
         if ($request->isMethod('POST')) {
             // PHP discards the entire multipart body when post_max_size is exceeded.
@@ -1366,14 +1437,14 @@ final class AppController
                     default => 1,
                 };
                 if ($postMaxBytes > 0 && $contentLength > $postMaxBytes && !$request->request->has('_token')) {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le total des photos dépasse la limite de réception du serveur. Réduisez leur taille ou envoyez-en moins à la fois. Aucune modification n’a été enregistrée.']);
+                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'Le total des photos dépasse la limite de réception du serveur. Réduisez leur taille ou envoyez-en moins à la fois. Aucune modification n’a été enregistrée.']);
                 }
             }
             $this->checkCsrf($request);
             $message = trim((string) $request->request->get('message'));
             if (mb_strlen($message) > 1500) {
                 $entry['message'] = $message;
-                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
+                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
             }
             $newImagePaths = [];
             $uploadWarningCount = 0;
@@ -1386,7 +1457,7 @@ final class AppController
             /** @var list<UploadedFile> $images */
             $images = array_values(array_filter((array) $request->files->get('images', []), static fn ($image): bool => $image instanceof UploadedFile && $image->getError() !== UPLOAD_ERR_NO_FILE));
             if ($calendar['plan'] === 'leger' && ($images || $newImagePaths)) {
-                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
+                return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'La formule Léger ne comprend pas les images. Choisissez Standard ou Pro.']);
             }
             $availableImageSlots = max(0, 10 - (count($entry['images']) - count($removedImagePaths) + count($newImagePaths)));
             foreach ($images as $image) {
@@ -1406,10 +1477,10 @@ final class AppController
                 }
                 $uploadDirectory = $this->projectDir.'/public/uploads';
                 if (!is_dir($uploadDirectory) && !@mkdir($uploadDirectory, 0775, true) && !is_dir($uploadDirectory)) {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le dossier de stockage des images ne peut pas être créé. Vérifiez les droits du dossier public.']);
+                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'Le dossier de stockage des images ne peut pas être créé. Vérifiez les droits du dossier public.']);
                 }
                 if (!is_writable($uploadDirectory)) {
-                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'error' => 'Le dossier public/uploads n’est pas accessible en écriture.']);
+                    return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'Le dossier public/uploads n’est pas accessible en écriture.']);
                 }
                 $extension = match ($mimeType) {
                     'image/jpeg' => 'jpg',
@@ -1469,7 +1540,7 @@ final class AppController
             $uploadWarning = sprintf('%d photos n’ont pas été ajoutées (format non pris en charge, taille supérieure à 5 Mo ou erreur de transfert). Les autres modifications et photos valides ont bien été enregistrées.', $uploadWarningCount);
         }
 
-        return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'uploadWarning' => $uploadWarning]);
+        return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'uploadWarning' => $uploadWarning]);
     }
 
     #[Route('/tableau-de-bord/calendrier/{calendarId}/jour/{day}/ia-correction', name: 'ai_correct_day', requirements: ['calendarId' => '\\d+', 'day' => '\\d+'], methods: ['POST'])]
@@ -2280,6 +2351,11 @@ final class AppController
         $statement = $this->pdo->prepare("SELECT 1 FROM calendars WHERE user_id = ? AND plan = 'pro' LIMIT 1");
         $statement->execute([$userId]);
         return (bool) $statement->fetchColumn();
+    }
+
+    private function canBuyAiCredits(int $userId): bool
+    {
+        return $this->stripePayments->mode() === 'test' && $this->isPaymentBetaTester($userId) && $this->hasProCalendar($userId);
     }
 
     private function validateBetaAnswers(Request $request): array|Response

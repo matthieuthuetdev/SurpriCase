@@ -169,6 +169,26 @@ final class Database
                 CONSTRAINT fk_ai_transaction_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_ai_transaction_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS ai_credit_purchases (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                provider VARCHAR(40) NOT NULL,
+                provider_checkout_id VARCHAR(190) NULL,
+                provider_payment_id VARCHAR(190) NULL,
+                idempotency_key CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+                status VARCHAR(32) NOT NULL DEFAULT 'creating',
+                credit_cents INT UNSIGNED NOT NULL,
+                commission_cents INT UNSIGNED NOT NULL,
+                amount_cents INT UNSIGNED NOT NULL,
+                currency CHAR(3) NOT NULL DEFAULT 'EUR',
+                failure_code VARCHAR(100) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                paid_at DATETIME NULL,
+                INDEX idx_ai_credit_purchase_user (user_id, created_at),
+                UNIQUE KEY uniq_ai_credit_checkout (provider, provider_checkout_id),
+                CONSTRAINT fk_ai_credit_purchase_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS opened_days (
                 calendar_id INT UNSIGNED NOT NULL,
                 day_number TINYINT UNSIGNED NOT NULL,

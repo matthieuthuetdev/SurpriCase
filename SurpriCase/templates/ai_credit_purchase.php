@@ -1,0 +1,10 @@
+<div class="row justify-content-center"><div class="col-lg-8"><a class="link-love" href="<?= $e($url('/tableau-de-bord')) ?>">← Retour à mes calendriers</a>
+<section class="form-card mt-3"><p class="eyebrow">Bêta du paiement · formule Pro</p><h1 class="h2">Recharger mes crédits IA</h1>
+<p class="text-secondary">Solde actuel : <strong><?= number_format($balance / 100, 2, ',', ' ') ?> €</strong>. Choisissez le montant de crédits à ajouter. La commission de 20 % et le total sont affichés séparément.</p>
+<div class="alert alert-info">Cette recharge utilise Stripe en mode test. Aucun argent réel ne sera prélevé. Carte de test : <strong>4242 4242 4242 4242</strong>, date future et CVC à trois chiffres.</div>
+<?php if (!empty($paymentError)): ?><div class="alert alert-danger"><?= $e($paymentError) ?></div><?php endif ?>
+<?php if (empty($paymentsConfigured)): ?><div class="alert alert-warning">Le paiement de test Stripe est momentanément indisponible.</div><?php endif ?>
+<form method="post" action="<?= $e($url('/credits-ia')) ?>" class="vstack gap-3"><input type="hidden" name="_token" value="<?= $e($token) ?>">
+<?php foreach ($packages as $cents => $pack): ?><label class="border rounded-3 p-3 d-flex align-items-center gap-3"><input class="form-check-input" type="radio" name="credit_cents" value="<?= (int) $cents ?>" <?= (int) $cents === 500 ? 'checked' : '' ?>><span class="flex-grow-1"><strong><?= number_format($pack['credit'] / 100, 2, ',', ' ') ?> € de crédits IA</strong><br><span class="small text-secondary">Commission (20 %) : <?= number_format($pack['fee'] / 100, 2, ',', ' ') ?> € · Total test : <?= number_format($pack['total'] / 100, 2, ',', ' ') ?> €</span></span></label><?php endforeach ?>
+<p class="small text-secondary mb-0">Les crédits sont ajoutés au solde après confirmation Stripe. À la fin de la bêta, les recharges de test seront retirées par l’administration.</p>
+<button class="btn btn-love align-self-start" <?= empty($paymentsConfigured) ? 'disabled' : '' ?>>Continuer vers Stripe</button></form></section></div></div>

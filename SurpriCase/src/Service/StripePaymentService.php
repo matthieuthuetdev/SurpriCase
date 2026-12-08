@@ -282,6 +282,83 @@ final class StripePaymentService
         }
     }
 
+    /** Creates a test-only Stripe Checkout for AI credits (20% commission added to the credit value). */
+    public function checkoutAiCredits(int $userId, int $creditCents, string $baseUrl): string
+    {
+        if (!$this->configured() || $this->mode() !== 'test') {
+            throw new \RuntimeException('La recharge de crédits est disponible uniquement pendant la bêta de paiement.');
+        }
+        if (!in_array($creditCents, [500, 1000, 2000], true)) {
+            throw new \InvalidArgumentException('Montant de recharge invalide.');
+        }
+
+        $userQuery = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+        $userQuery->execute([$userId]);
+        $email = $userQuery->fetchColumn();
+        if (!$email) throw new \RuntimeException('Compte introuvable.');
+
+        $feeCents = (int) round($creditCents * 0.20);
+        $amountCents = $creditCents + $feeCents;
+        $idempotencyKey = hash('sha256', 'ai-credit:'.$userId.':'.bin2hex(random_bytes(24)));
+        $this->pdo->prepare("INSERT INTO ai_credit_purchases (user_id, provider, idempotency_key, status, credit_cents, commission_cents, amount_cents, currency) VALUES (?, ?, ?, 'creating', ?, ?, ?, 'EUR')")
+            ->execute([$userId, $this->provider(), $idempotencyKey, $creditCents, $feeCents, $amountCents]);
+        $purchaseId = (int) $this->pdo->lastInsertId();
+
+        $metadata = ['surpricase_credit_purchase_id' => (string) $purchaseId, 'surpricase_user_id' => (string) $userId];
+        try {
+            $session = $this->client()->checkout->sessions->create([
+                'mode' => 'payment',
+                'locale' => 'fr',
+                'customer_email' => (string) $email,
+                'client_reference_id' => 'ai-credit-'.$purchaseId,
+                'line_items' => [[
+                    'quantity' => 1,
+                    'price_data' => [
+                        'currency' => 'eur',
+                        'unit_amount' => $amountCents,
+                        'product_data' => ['name' => 'Recharge de crédits IA SurpriCase ('.number_format($creditCents / 100, 2, ',', ' ').' € de crédits + commission)'],
+                    ],
+                ]],
+                'success_url' => rtrim($baseUrl, '/').'/credits-ia/retour?session_id={CHECKOUT_SESSION_ID}',
+                'cancel_url' => rtrim($baseUrl, '/').'/credits-ia/retour?annule=1&purchase_id='.$purchaseId,
+                'payment_intent_data' => ['metadata' => $metadata],
+                'metadata' => $metadata,
+            ], ['idempotency_key' => $idempotencyKey]);
+            $this->pdo->prepare("UPDATE ai_credit_purchases SET provider_checkout_id = ?, status = 'checkout_open' WHERE id = ?")
+                ->execute([(string) $session->id, $purchaseId]);
+            return (string) $session->url;
+        } catch (\Throwable $exception) {
+            $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'failed', failure_code = 'checkout_creation_failed' WHERE id = ?")
+                ->execute([$purchaseId]);
+            throw new \RuntimeException('Stripe n’a pas pu préparer la recharge. Vérifiez la configuration et réessayez.', 0, $exception);
+        }
+    }
+
+    /** Confirms a test Checkout server-to-server; a return URL alone never credits an account. */
+    public function confirmAiCreditCheckoutReturn(int $userId, string $sessionId): ?string
+    {
+        if (!$this->configured() || !str_starts_with($sessionId, 'cs_test_')) return null;
+        $query = $this->pdo->prepare('SELECT * FROM ai_credit_purchases WHERE user_id = ? AND provider = ? AND provider_checkout_id = ? LIMIT 1');
+        $query->execute([$userId, $this->provider(), $sessionId]);
+        $purchase = $query->fetch();
+        if (!$purchase) return null;
+        $session = $this->client()->checkout->sessions->retrieve($sessionId);
+        $this->assertAiCreditSession($purchase, $session);
+        if ((string) ($session->payment_status ?? '') === 'paid') {
+            $this->completeAiCreditPurchase($purchase, $session);
+            return 'paid';
+        }
+        $statusQuery = $this->pdo->prepare('SELECT status FROM ai_credit_purchases WHERE id = ?');
+        $statusQuery->execute([(int) $purchase['id']]);
+        $currentStatus = (string) $statusQuery->fetchColumn();
+        if ($currentStatus === 'failed') return 'failed';
+        if ((string) ($session->status ?? '') === 'expired') {
+            $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'expired' WHERE id = ? AND status <> 'succeeded'")->execute([(int) $purchase['id']]);
+            return 'expired';
+        }
+        return 'pending';
+    }
+
     /** Confirms a Checkout return server-to-server; the browser query string alone never marks an order paid. */
     public function confirmCheckoutReturn(int $orderId, int $userId, string $sessionId, string $baseUrl): ?string
     {
@@ -334,7 +411,11 @@ final class StripePaymentService
             $paymentId = (int) ($metadata->surpricase_payment_id ?? 0);
             $orderId = (int) ($metadata->surpricase_order_id ?? 0);
             $accountQuery = null;
-            if ($paymentId > 0 && $orderId > 0) {
+            $creditPurchaseId = (int) ($metadata->surpricase_credit_purchase_id ?? 0);
+            if ($creditPurchaseId > 0) {
+                $accountQuery = $this->pdo->prepare('SELECT user_id FROM ai_credit_purchases WHERE id = ? LIMIT 1');
+                $accountQuery->execute([$creditPurchaseId]);
+            } elseif ($paymentId > 0 && $orderId > 0) {
                 $accountQuery = $this->pdo->prepare('SELECT u.id FROM payments p JOIN orders o ON o.id = p.order_id JOIN users u ON u.id = o.user_id WHERE p.id = ? AND p.order_id = ? LIMIT 1');
                 $accountQuery->execute([$paymentId, $orderId]);
             } else {
@@ -356,9 +437,14 @@ final class StripePaymentService
         $intentFailure = $eventType === 'payment_intent.payment_failed';
         if (!in_array($eventType, $sessionEvents, true) && !$intentFailure) return;
 
+        $metadata = $object->metadata ?? null;
+        if ((int) ($metadata->surpricase_credit_purchase_id ?? 0) > 0) {
+            $this->handleAiCreditWebhook($provider, $eventId, $eventType, $object, $metadata, $intentFailure);
+            return;
+        }
+
         $paymentId = 0;
         $payment = false;
-        $metadata = $object->metadata ?? null;
         if ($intentFailure) {
             $paymentId = (int) ($metadata->surpricase_payment_id ?? 0);
             if ($paymentId > 0) {
@@ -465,6 +551,92 @@ final class StripePaymentService
             ->execute([$paymentIntentId, $paymentId]);
         $this->pdo->prepare("UPDATE orders o JOIN (SELECT order_id FROM payment_order_allocations WHERE payment_id = ? UNION SELECT ?) paid ON paid.order_id = o.id SET o.status = 'paid', o.payment_status = 'paid', o.buyer_phone = COALESCE(?, o.buyer_phone), o.buyer_address_line1 = COALESCE(?, o.buyer_address_line1), o.buyer_address_line2 = COALESCE(?, o.buyer_address_line2), o.buyer_postal_code = COALESCE(?, o.buyer_postal_code), o.buyer_city = COALESCE(?, o.buyer_city), o.buyer_region = COALESCE(?, o.buyer_region), o.buyer_country_code = COALESCE(?, o.buyer_country_code)")
             ->execute([$paymentId, $orderId, $customerDetails->phone ?? null, $billingAddress->line1 ?? null, $billingAddress->line2 ?? null, $billingAddress->postal_code ?? null, $billingAddress->city ?? null, $billingAddress->state ?? null, isset($billingAddress->country) ? strtoupper((string) $billingAddress->country) : null]);
+    }
+
+    private function handleAiCreditWebhook(string $provider, string $eventId, string $eventType, object $object, ?object $metadata, bool $intentFailure): void
+    {
+        $purchaseId = (int) ($metadata->surpricase_credit_purchase_id ?? 0);
+        $query = $intentFailure
+            ? $this->pdo->prepare('SELECT * FROM ai_credit_purchases WHERE id = ? AND provider = ?')
+            : $this->pdo->prepare('SELECT * FROM ai_credit_purchases WHERE provider = ? AND provider_checkout_id = ?');
+        $intentFailure ? $query->execute([$purchaseId, $provider]) : $query->execute([$provider, (string) ($object->id ?? '')]);
+        $purchase = $query->fetch();
+
+        $this->pdo->beginTransaction();
+        try {
+            $seen = $this->pdo->prepare('SELECT id FROM payment_events WHERE provider = ? AND provider_event_id = ?');
+            $seen->execute([$provider, $eventId]);
+            if ($seen->fetchColumn()) { $this->pdo->commit(); return; }
+            $this->pdo->prepare("INSERT INTO payment_events (payment_id, provider, provider_event_id, event_type, processing_status) VALUES (NULL, ?, ?, ?, 'received')")
+                ->execute([$provider, $eventId, $eventType]);
+            $eventRowId = (int) $this->pdo->lastInsertId();
+
+            if (!$purchase || (int) $purchase['id'] !== $purchaseId || (int) ($metadata->surpricase_user_id ?? 0) !== (int) ($purchase['user_id'] ?? 0)) {
+                $this->pdo->prepare("UPDATE payment_events SET processing_status = 'ignored', processed_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$eventRowId]);
+                $this->pdo->commit();
+                return;
+            }
+            if ($purchase['status'] === 'test_reset') {
+                $this->pdo->prepare("UPDATE payment_events SET processing_status = 'ignored', error_message = 'Beta test purchase was reset', processed_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$eventRowId]);
+                $this->pdo->commit();
+                return;
+            }
+
+            if (!$intentFailure) $this->assertAiCreditSession($purchase, $object);
+            if (in_array($eventType, ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], true) && (string) ($object->payment_status ?? '') === 'paid') {
+                $this->completeAiCreditPurchase($purchase, $object);
+            } elseif ($eventType === 'checkout.session.async_payment_failed' || $eventType === 'payment_intent.payment_failed') {
+                $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'failed', failure_code = 'payment_failed' WHERE id = ? AND status <> 'succeeded'")->execute([$purchaseId]);
+            } elseif ($eventType === 'checkout.session.expired') {
+                $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'expired' WHERE id = ? AND status NOT IN ('succeeded','test_reset')")->execute([$purchaseId]);
+            }
+            $this->pdo->prepare("UPDATE payment_events SET processing_status = 'processed', processed_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$eventRowId]);
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+    }
+
+    private function assertAiCreditSession(array $purchase, object $session): void
+    {
+        $metadata = $session->metadata ?? null;
+        if ((bool) ($session->livemode ?? true)
+            || (int) ($metadata->surpricase_credit_purchase_id ?? 0) !== (int) $purchase['id']
+            || (int) ($metadata->surpricase_user_id ?? 0) !== (int) $purchase['user_id']
+            || (string) ($session->client_reference_id ?? '') !== 'ai-credit-'.(int) $purchase['id']
+            || (int) ($session->amount_total ?? -1) !== (int) $purchase['amount_cents']
+            || strtolower((string) ($session->currency ?? '')) !== strtolower((string) $purchase['currency'])) {
+            throw new \UnexpectedValueException('Stripe Checkout session does not match this AI credit purchase.');
+        }
+    }
+
+    private function completeAiCreditPurchase(array $purchase, object $session): void
+    {
+        $this->assertAiCreditSession($purchase, $session);
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT status, user_id, credit_cents FROM ai_credit_purchases WHERE id = ? FOR UPDATE');
+            $lock->execute([(int) $purchase['id']]);
+            $current = $lock->fetch();
+            if (!$current || $current['status'] === 'test_reset') { if ($ownsTransaction) $this->pdo->commit(); return; }
+            if ($current['status'] !== 'succeeded') {
+                $this->pdo->prepare('INSERT IGNORE INTO ai_credit_accounts (user_id) VALUES (?)')->execute([(int) $current['user_id']]);
+                $this->pdo->prepare('UPDATE ai_credit_accounts SET balance_cents = balance_cents + ? WHERE user_id = ?')->execute([(int) $current['credit_cents'], (int) $current['user_id']]);
+                $details = json_encode(['purchase_id' => (int) $purchase['id'], 'commission_cents' => (int) $purchase['commission_cents']], JSON_UNESCAPED_UNICODE);
+                $this->pdo->prepare("INSERT INTO ai_credit_transactions (user_id, amount_cents, event_type, feature, details) VALUES (?, ?, 'purchase', 'credit_purchase', ?)")
+                    ->execute([(int) $current['user_id'], (int) $current['credit_cents'], $details]);
+                $paymentIntent = $session->payment_intent ?? null;
+                $paymentIntentId = is_string($paymentIntent) ? $paymentIntent : ($paymentIntent->id ?? null);
+                $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'succeeded', provider_payment_id = ?, paid_at = COALESCE(paid_at, CURRENT_TIMESTAMP), failure_code = NULL WHERE id = ?")
+                    ->execute([$paymentIntentId, (int) $purchase['id']]);
+            }
+            if ($ownsTransaction) $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
     }
 
     private function notifyPaymentOutcome(int $paymentId, string $outcome, string $baseUrl): void

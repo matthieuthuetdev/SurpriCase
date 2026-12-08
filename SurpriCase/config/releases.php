@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.8.0',
+    'current' => '1.9.0',
     'releases' => [
+        [
+            'version' => '1.9.0',
+            'date' => '2026-12-08',
+            'summary' => 'Les bêta-testeurs acceptés disposant d’un calendrier Pro peuvent tester les recharges IA via Stripe test, avec commission affichée et retrait des crédits de test lors de la réinitialisation.',
+        ],
         [
             'version' => '1.8.0',
             'date' => '2026-12-07',
