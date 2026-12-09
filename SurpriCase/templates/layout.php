@@ -10,7 +10,7 @@
   <link href="<?= $e($url('/styles/shop.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/recipient.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/orders.css')) ?>" rel="stylesheet">
-  <link href="<?= $e($url('/styles/lottery.css')) ?>" rel="stylesheet">
+  <link href="<?= $e($url('/styles/lottery.css')) ?>?v=<?= $e($appVersion) ?>" rel="stylesheet">
 </head>
 <body>
 <?php if (empty($hideSiteChrome)): ?>
@@ -46,10 +46,10 @@
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><input type="hidden" name="email" value="<?= $e($layoutEmail) ?>"><button class="btn btn-sm btn-love" type="submit">M’inscrire à la newsletter</button></form>
 <?php else: ?>
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><label class="visually-hidden" for="footer-newsletter-email">Adresse e-mail</label><input class="form-control form-control-sm" style="max-width:280px" id="footer-newsletter-email" type="email" name="email" placeholder="Votre adresse e-mail" required><button class="btn btn-sm btn-love" type="submit">M’inscrire</button></form>
-<?php endif ?></div></div><div class="d-flex justify-content-end mt-4 pt-3 border-top"><a class="small text-secondary text-decoration-none" href="<?= $e($url('/changelog')) ?>">v<?= $e($appVersion) ?> · Journal des modifications</a></div></div></footer>
+<?php endif ?></div></div><div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4 pt-3 border-top"><div class="d-flex align-items-center gap-2"><button class="btn btn-sm btn-outline-love" type="button" data-lottery-voice data-status-url="<?= $e($url('/loterie/boite')) ?>" aria-pressed="false">Activer la voix</button><span class="small text-secondary" data-lottery-voice-status aria-live="polite"></span></div><a class="small text-secondary text-decoration-none" href="<?= $e($url('/changelog')) ?>">v<?= $e($appVersion) ?> · Journal des modifications</a></div></div></footer>
 <?php endif ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="<?= $e($url('/scripts/app.js')) ?>" defer></script>
+<script src="<?= $e($url('/scripts/app.js')) ?>?v=<?= $e($appVersion) ?>" defer></script>
 <script>
 (() => {
   const endpoint = <?= json_encode($url('/maintenance/status'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;

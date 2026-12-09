@@ -104,25 +104,68 @@ document.addEventListener('click', async (event) => {
 
 (() => {
   const root = document.querySelector('[data-lottery-event]');
-  if (!root) return;
-  const stage = root.querySelector('[data-lottery-stage]');
-  const progress = root.querySelector('[data-lottery-progress]');
-  const loginHint = root.querySelector('[data-lottery-login]');
-  const boxCount = root.querySelector('[data-lottery-box-count]');
-  document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
-    root.querySelector('[data-lottery-stage]')?.classList.remove('is-opened');
-    root.querySelector('[data-lottery-open]')?.classList.remove('is-opening');
-  });
+  const voiceButton = document.querySelector('[data-lottery-voice]');
+  const voiceStatus = document.querySelector('[data-lottery-voice-status]');
+  const endpoint = voiceButton?.dataset.statusUrl || root?.dataset.statusUrl;
+  if (!endpoint) return;
+
+  const stage = root?.querySelector('[data-lottery-stage]');
+  const progress = root?.querySelector('[data-lottery-progress]');
+  const loginHint = root?.querySelector('[data-lottery-login]');
+  const boxCount = root?.querySelector('[data-lottery-box-count]');
+  const voiceKey = 'surpricase_lottery_voice';
+  const announcedKey = 'surpricase_lottery_announced';
+  let voiceEnabled = false;
   let visibleDropId = null;
+  try { voiceEnabled = window.localStorage.getItem(voiceKey) === '1'; } catch (error) {}
+  function updateVoiceButton() {
+    if (!voiceButton) return;
+    voiceButton.setAttribute('aria-pressed', voiceEnabled ? 'true' : 'false');
+    voiceButton.textContent = voiceEnabled ? 'Desactiver la voix' : 'Activer la voix';
+    if (voiceStatus) voiceStatus.textContent = voiceEnabled ? 'Annonce vocale active.' : '';
+  }
+  updateVoiceButton();
+  voiceButton?.addEventListener('click', () => {
+    voiceEnabled = !voiceEnabled;
+    try { window.localStorage.setItem(voiceKey, voiceEnabled ? '1' : '0'); } catch (error) {}
+    updateVoiceButton();
+    if (voiceEnabled && !('speechSynthesis' in window)) {
+      if (voiceStatus) voiceStatus.textContent = 'La synthese vocale est indisponible dans ce navigateur.';
+    }
+  });
+
+  function announceIfImminent(state) {
+    if (!voiceEnabled || !state.authenticated || state.tickets >= 5 || !state.nextAt || !('speechSynthesis' in window)) return;
+    const secondsLeft = state.nextAt - Math.floor(Date.now() / 1000);
+    if (secondsLeft <= 0 || secondsLeft > 30) return;
+    let lastAnnounced = '';
+    try { lastAnnounced = window.localStorage.getItem(announcedKey) || ''; } catch (error) {}
+    if (lastAnnounced === String(state.nextAt)) return;
+    try { window.localStorage.setItem(announcedKey, String(state.nextAt)); } catch (error) {}
+    const message = new SpeechSynthesisUtterance('Parachutage imminent !');
+    message.lang = 'fr-FR';
+    message.rate = 1;
+    window.speechSynthesis.speak(message);
+  }
+
+  document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
+    root?.querySelector('[data-lottery-stage]')?.classList.remove('is-opened');
+    root?.querySelector('[data-lottery-open]')?.classList.remove('is-opening');
+  });
+
   async function refreshLottery() {
     try {
-      const response = await fetch(root.dataset.statusUrl, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       if (!response.ok) return;
       const state = await response.json();
+      announceIfImminent(state);
+      if (!root) return;
+
       root.lotteryState = state;
       root.hidden = false;
       if (!state.authenticated) {
         loginHint.hidden = false;
+        stage.hidden = true;
         progress.textContent = 'Connectez-vous pour participer et conserver vos tickets pour le tirage.';
         return;
       }
@@ -155,8 +198,9 @@ document.addEventListener('click', async (event) => {
       }
     } catch (error) {}
   }
+
   refreshLottery();
-  window.setInterval(refreshLottery, 15000);
+  window.setInterval(refreshLottery, 8000);
 })();
 
 function updateCart(form) {

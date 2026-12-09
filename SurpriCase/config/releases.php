@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.13.0',
+    'current' => '1.14.0',
     'releases' => [
+        [
+            'version' => '1.14.0',
+            'date' => '2026-12-09',
+            'summary' => 'Ajout du bouton d activation vocale dans le pied de page et annonce 30 secondes avant le parachutage.',
+        ],
         [
             'version' => '1.13.0',
             'date' => '2026-12-09',

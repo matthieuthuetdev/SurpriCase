@@ -72,11 +72,21 @@ final class AppController
             $pending = $pendingQuery->fetch() ?: null;
         }
 
+        $nextAt = null;
+        if (!$pending && $ticketCount < 5 && $startsAt) {
+            $nextDrop = $now->setTime((int) $now->format('H'), 25, 0);
+            if ($nextDrop <= $now) $nextDrop = $nextDrop->modify('+1 hour');
+            $startTime = new \DateTimeImmutable((string) $startsAt, new \DateTimeZone('Europe/Paris'));
+            if ($nextDrop < $startTime) $nextDrop = $startTime;
+            $nextAt = $nextDrop->getTimestamp();
+        }
+
         return $this->json([
             'authenticated' => true,
             'tickets' => $ticketCount,
             'maximum' => 5,
             'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp()] : null,
+            'nextAt' => $nextAt,
         ]);
     }
 
