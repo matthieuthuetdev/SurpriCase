@@ -12,6 +12,7 @@ use App\Service\OpenAiService;
 use App\Service\PromoCodeService;
 use App\Service\ScheduledInvitationService;
 use App\Service\StripePaymentService;
+use App\Service\SiteMaintenanceService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -32,7 +33,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private SiteMaintenanceService $siteMaintenance, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -431,6 +432,143 @@ final class AppController
         $payments = $this->pdo->query("SELECT p.id AS payment_id, p.order_id, p.provider, p.status AS payment_attempt_status, p.amount_cents, p.currency, p.failure_code, p.created_at AS payment_created_at, p.paid_at, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM payments p JOIN orders o ON o.id = p.order_id ORDER BY p.id DESC LIMIT 250")->fetchAll();
 
         return $this->page($request, 'admin_payments', ['user' => $user, 'payments' => $payments]);
+    }
+
+    #[Route('/administration/maintenance', name: 'admin_site_maintenance', methods: ['GET', 'POST'])]
+    public function adminSiteMaintenance(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $notice = null;
+        $error = null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            try {
+                $state = $this->siteMaintenance->state() ?? [];
+                $action = (string) $request->request->get('action', '');
+                if ($action === 'start') {
+                    if (!empty($state['active'])) throw new \InvalidArgumentException('Une maintenance est déjà en cours.');
+                    $reason = trim((string) $request->request->get('reason', ''));
+                    $endInput = trim((string) $request->request->get('ends_at', ''));
+                    $access = (string) $request->request->get('access', '');
+                    $end = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i', $endInput, new \DateTimeZone('Europe/Paris'));
+                    if ($reason === '' || mb_strlen($reason) > 500) throw new \InvalidArgumentException('Indiquez une raison de 1 à 500 caractères.');
+                    if (!$end || $end->format('Y-m-d\\TH:i') !== $endInput || $end->getTimestamp() <= time()) throw new \InvalidArgumentException('Choisissez une heure de fin située dans le futur.');
+                    if (!in_array($access, ['everyone', 'everyone_except_admin'], true)) throw new \InvalidArgumentException('Choisissez qui peut accéder au site pendant la maintenance.');
+                    $this->siteMaintenance->write(['active' => true, 'started_at' => time(), 'ends_at' => $end->getTimestamp(), 'reason' => $reason, 'access' => $access, 'updates' => []]);
+                    $notice = 'La maintenance est lancée. Les visiteurs seront informés et redirigés automatiquement à la reprise.';
+                } elseif ($action === 'add_update') {
+                    if (empty($state['active'])) throw new \InvalidArgumentException('Aucune maintenance n’est en cours.');
+                    $message = trim((string) $request->request->get('update', ''));
+                    if ($message === '' || mb_strlen($message) > 500) throw new \InvalidArgumentException('Indiquez une mise à jour de 1 à 500 caractères.');
+                    $state['updates'][] = ['message' => $message, 'at' => (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris')))->format('d/m/Y H:i')];
+                    $state['active'] = true;
+                    $this->siteMaintenance->write($state);
+                    $notice = 'La mise à jour a été ajoutée à la page de maintenance.';
+                } elseif ($action === 'stop') {
+                    if (empty($state['active'])) throw new \InvalidArgumentException('Aucune maintenance n’est en cours.');
+                    $state['active'] = false;
+                    $state['ended_at'] = time();
+                    $this->siteMaintenance->write($state);
+                    $notice = 'La maintenance est terminée. Les visiteurs seront redirigés automatiquement.';
+                } else {
+                    throw new \InvalidArgumentException('Action inconnue.');
+                }
+            } catch (\InvalidArgumentException $exception) {
+                $error = $exception->getMessage();
+            } catch (\Throwable $exception) {
+                $error = 'Impossible d’enregistrer la maintenance. Réessayez.';
+                $this->errorReporter->report($exception, $request, 500);
+            }
+        }
+
+        $state = $this->siteMaintenance->state();
+        $activeTab = (string) $request->query->get('onglet', !empty($state['active']) ? 'active' : 'create');
+        if (!in_array($activeTab, ['active', 'create'], true)) $activeTab = 'create';
+        return $this->page($request, 'admin_site_maintenance', compact('user', 'state', 'activeTab', 'notice', 'error'));
+    }
+
+    #[Route('/administration/remboursements', name: 'admin_refunds', methods: ['GET', 'POST'])]
+    public function adminRefunds(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $notice = null;
+        $error = null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $action = (string) $request->request->get('action', 'create');
+            try {
+                if ($action === 'notify_initiated') {
+                    $refundId = filter_var($request->request->get('refund_id'), FILTER_VALIDATE_INT);
+                    if (!$refundId || $refundId < 1) throw new InvalidArgumentException('Demande de remboursement introuvable.');
+                    $statement = $this->pdo->prepare("SELECT r.*, o.order_reference, o.buyer_email, o.buyer_first_name FROM refund_requests r JOIN orders o ON o.id = r.order_id WHERE r.id = ? AND r.status = 'pending'");
+                    $statement->execute([$refundId]);
+                    $refund = $statement->fetch();
+                    if (!$refund) throw new InvalidArgumentException('Ce remboursement a déjà été traité ou n’existe plus.');
+                    $claim = $this->pdo->prepare("UPDATE refund_requests SET status = 'sending' WHERE id = ? AND status = 'pending'");
+                    $claim->execute([$refundId]);
+                    if ($claim->rowCount() !== 1) throw new InvalidArgumentException('Cette demande est déjà en cours de traitement.');
+                    try {
+                        $this->mailer->sendRefundInitiated((string) $refund['buyer_email'], (string) $refund['buyer_first_name'], (string) $refund['order_reference'], (int) $refund['amount_cents']);
+                    } catch (\Throwable $mailException) {
+                        $this->pdo->prepare("UPDATE refund_requests SET status = 'pending' WHERE id = ? AND status = 'sending'")->execute([$refundId]);
+                        throw $mailException;
+                    }
+                    $this->pdo->prepare("UPDATE refund_requests SET status = 'initiated', approved_at = CURRENT_TIMESTAMP, initiated_at = CURRENT_TIMESTAMP, notification_sent_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'sending'")->execute([$refundId]);
+                    $notice = 'Le remboursement est marqué comme déclenché et l’e-mail de confirmation a été envoyé.';
+                } elseif ($action === 'create') {
+                    $orderId = filter_var($request->request->get('order_id'), FILTER_VALIDATE_INT);
+                    $paymentId = filter_var($request->request->get('payment_id'), FILTER_VALIDATE_INT);
+                    $rawAmount = trim((string) $request->request->get('amount', ''));
+                    $dueDate = trim((string) $request->request->get('scheduled_for', ''));
+                    if (!$orderId || !$paymentId || !preg_match('/^\d{1,7}(?:[.,]\d{1,2})?$/', $rawAmount)) throw new \InvalidArgumentException('Choisissez une commande et indiquez un montant valide.');
+                    $amountCents = (int) round((float) str_replace(',', '.', $rawAmount) * 100);
+                    $parsedDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $dueDate);
+                    if (!$parsedDate || $parsedDate->format('Y-m-d') !== $dueDate) throw new \InvalidArgumentException('Indiquez une date de remboursement valide.');
+                    if ($amountCents < 1) throw new \InvalidArgumentException('Le montant du remboursement doit être supérieur à 0 €.');
+
+                    $this->pdo->beginTransaction();
+                    try {
+                        $paymentQuery = $this->pdo->prepare("SELECT p.id, p.amount_cents, p.refunded_cents, o.id AS order_id, o.user_id, COALESCE(a.amount_cents, p.amount_cents) AS order_paid_cents FROM payments p JOIN orders o ON o.id = ? LEFT JOIN payment_order_allocations a ON a.payment_id = p.id AND a.order_id = o.id WHERE p.id = ? AND p.status = 'succeeded' AND p.provider = 'stripe' AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND (a.order_id IS NOT NULL OR p.order_id = o.id) FOR UPDATE");
+                        $paymentQuery->execute([$orderId, $paymentId]);
+                        $payment = $paymentQuery->fetch();
+                        if (!$payment) throw new \InvalidArgumentException('La commande ne possède pas de paiement Stripe réel confirmé.');
+                        $reservedQuery = $this->pdo->prepare("SELECT COALESCE(SUM(amount_cents),0) FROM refund_requests WHERE payment_id = ? AND status IN ('pending','initiated')");
+                        $reservedQuery->execute([$paymentId]);
+                        $reservedForPayment = (int) $reservedQuery->fetchColumn();
+                        $orderReservedQuery = $this->pdo->prepare("SELECT COALESCE(SUM(amount_cents),0) FROM refund_requests WHERE payment_id = ? AND order_id = ? AND status IN ('pending','initiated')");
+                        $orderReservedQuery->execute([$paymentId, $orderId]);
+                        $reservedForOrder = (int) $orderReservedQuery->fetchColumn();
+                        $remaining = min((int) $payment['order_paid_cents'] - $reservedForOrder, (int) $payment['amount_cents'] - (int) $payment['refunded_cents'] - $reservedForPayment);
+                        if ($amountCents > $remaining) throw new \InvalidArgumentException('Le montant dépasse le solde remboursable de cette commande ('.number_format(max(0, $remaining) / 100, 2, ',', ' ').' €).');
+                        $this->pdo->prepare("INSERT INTO refund_requests (payment_id, order_id, requested_by_user_id, amount_cents, scheduled_for, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?)")->execute([$paymentId, $orderId, (int) $payment['user_id'], $amountCents, $dueDate, (int) $user['id']]);
+                        $this->pdo->commit();
+                    } catch (\Throwable $exception) {
+                        if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                        throw $exception;
+                    }
+                    $notice = 'La demande de remboursement a été ajoutée à la liste.';
+                } else {
+                    throw new \InvalidArgumentException('Action inconnue.');
+                }
+            } catch (\InvalidArgumentException $exception) {
+                $error = $exception->getMessage();
+            } catch (\Throwable $exception) {
+                $error = 'L’opération a échoué. Vérifiez le paiement et réessayez.';
+                $this->errorReporter->report($exception, $request, 500);
+            }
+        }
+
+        $orders = $this->pdo->query("SELECT o.id AS order_id, o.order_reference, o.buyer_first_name, o.buyer_last_name, o.buyer_email, p.id AS payment_id, p.amount_cents, p.refunded_cents, COALESCE(a.amount_cents, p.amount_cents) AS order_paid_cents, p.currency, (SELECT COALESCE(SUM(rr.amount_cents),0) FROM refund_requests rr WHERE rr.payment_id = p.id AND rr.status IN ('pending','initiated')) AS reserved_payment_cents, (SELECT COALESCE(SUM(rr.amount_cents),0) FROM refund_requests rr WHERE rr.payment_id = p.id AND rr.order_id = o.id AND rr.status IN ('pending','initiated')) AS reserved_order_cents FROM orders o JOIN payments p ON (p.order_id = o.id OR EXISTS (SELECT 1 FROM payment_order_allocations ax WHERE ax.payment_id = p.id AND ax.order_id = o.id)) LEFT JOIN payment_order_allocations a ON a.payment_id = p.id AND a.order_id = o.id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe' AND p.status = 'succeeded' ORDER BY p.paid_at DESC, o.id DESC")->fetchAll();
+        $orders = array_values(array_filter($orders, static fn (array $payment): bool => min((int) $payment['order_paid_cents'] - (int) $payment['reserved_order_cents'], (int) $payment['amount_cents'] - (int) $payment['refunded_cents'] - (int) $payment['reserved_payment_cents']) > 0));
+        $refunds = $this->pdo->query('SELECT r.id, r.order_id, r.payment_id, r.amount_cents, r.requested_at, r.scheduled_for, r.status, r.approved_at, r.initiated_at, r.notification_sent_at, o.order_reference, o.buyer_first_name, o.buyer_last_name, o.buyer_email FROM refund_requests r JOIN orders o ON o.id = r.order_id ORDER BY FIELD(r.status, \'pending\', \'initiated\', \'cancelled\'), r.scheduled_for, r.id DESC')->fetchAll();
+
+        return $this->page($request, 'admin_refunds', compact('user', 'orders', 'refunds', 'notice', 'error'));
     }
 
     #[Route('/administration/codes-promo', name: 'admin_promo_codes', methods: ['GET', 'POST'])]

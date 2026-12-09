@@ -49,5 +49,24 @@
 <?php endif ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="<?= $e($url('/scripts/app.js')) ?>" defer></script>
+<script>
+(() => {
+  const endpoint = <?= json_encode($url('/maintenance/status'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+  let navigating = false;
+  async function checkMaintenance() {
+    try {
+      const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      const status = await response.json();
+      if (status.maintenance && !status.bypassed && !navigating) {
+        navigating = true;
+        window.location.reload();
+        return;
+      }
+    } catch (error) {}
+    window.setTimeout(checkMaintenance, 5000);
+  }
+  window.setTimeout(checkMaintenance, 2500);
+})();
+</script>
 </body>
 </html>

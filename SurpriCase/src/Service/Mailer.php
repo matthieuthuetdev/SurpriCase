@@ -222,6 +222,18 @@ final class Mailer
         $this->send($recipient, $subject, $bodyText, $html);
     }
 
+    public function sendRefundInitiated(string $recipient, string $firstName, string $orderReference, int $amountCents): void
+    {
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $amount = number_format($amountCents / 100, 2, ',', ' ');
+        $displayDate = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris')))->format('d/m/Y');
+        $safeName = $escape(trim($firstName) !== '' ? $firstName : 'bonjour');
+        $safeReference = $escape($orderReference);
+        $text = "Bonjour $safeName,\n\nVotre demande de remboursement concernant la commande $orderReference a été approuvée. Le remboursement de $amount € a été déclenché auprès de notre prestataire de paiement le $displayDate. Le délai d’apparition sur votre compte dépend ensuite de votre banque.\n\nÀ bientôt,\nL’équipe SurpriCase";
+        $html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:32px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a"><main style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden"><header style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</header><section style="padding:30px"><h1 style="margin:0 0 18px;font-size:24px">Votre remboursement a été déclenché</h1><p>Bonjour '.$safeName.',</p><p>Votre demande concernant la commande <strong>'.$safeReference.'</strong> a été approuvée.</p><p>Le remboursement de <strong>'.$amount.'&nbsp;€</strong> a été transmis à notre prestataire de paiement le <strong>'.$escape($displayDate).'</strong>. Le délai d’apparition sur votre compte dépend de votre banque.</p><p style="margin:24px 0 0">À bientôt,<br><strong>L’équipe SurpriCase</strong></p></section></main></body></html>';
+        $this->send($recipient, 'Votre remboursement SurpriCase a été déclenché', $text, $html);
+    }
+
     public function send(string $recipient, string $subject, string $body, ?string $htmlBody = null): void
     {
         $dsn = $this->setting('MAILER_DSN');

@@ -378,6 +378,26 @@ final class Database
                 CONSTRAINT fk_payment_allocations_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE,
                 CONSTRAINT fk_payment_allocations_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS refund_requests (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                payment_id BIGINT UNSIGNED NOT NULL,
+                order_id BIGINT UNSIGNED NOT NULL,
+                requested_by_user_id INT UNSIGNED NOT NULL,
+                amount_cents BIGINT UNSIGNED NOT NULL,
+                requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                scheduled_for DATE NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'pending',
+                approved_at DATETIME NULL,
+                initiated_at DATETIME NULL,
+                notification_sent_at DATETIME NULL,
+                created_by_user_id INT UNSIGNED NOT NULL,
+                INDEX idx_refund_requests_status_date (status, scheduled_for),
+                INDEX idx_refund_requests_payment (payment_id, status),
+                CONSTRAINT fk_refund_requests_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_refund_requests_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_refund_requests_user FOREIGN KEY (requested_by_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_refund_requests_admin FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS payment_events (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 payment_id BIGINT UNSIGNED NULL,
@@ -618,6 +638,7 @@ final class Database
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_11_orders_payments_invoices']);
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_payment_notifications']);
         $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_grouped_order_payments']);
+        $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['2026_12_refund_requests']);
     }
 
     public function pdo(): PDO
