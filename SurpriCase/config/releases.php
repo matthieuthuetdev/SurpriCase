@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.15.2',
+    'current' => '1.15.3',
     'releases' => [
+        [
+            'version' => '1.15.3',
+            'date' => '2026-12-09',
+            'summary' => 'La popup du jeu conserve le lot secret et annonce simplement une belle surprise pour la personne tiree au sort.',
+        ],
         [
             'version' => '1.15.2',
             'date' => '2026-12-09',
