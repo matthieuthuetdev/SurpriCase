@@ -174,7 +174,7 @@ final class Mailer
         $this->send($recipient, 'Rapport des retours bêta SurpriCase', "Rapport des retours bêta ($respondentCount réponses)\n\n$report", $html);
     }
 
-    public function sendPaymentStatus(string $recipient, array $order, array $items, bool $succeeded, bool $testMode, string $paymentUrl): void
+    public function sendPaymentStatus(string $recipient, array $order, array $items, bool $succeeded, bool $testMode, string $paymentUrl, bool $complimentary = false): void
     {
         $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $firstName = trim((string) ($order['buyer_first_name'] ?? ''));
@@ -182,8 +182,8 @@ final class Mailer
         $safeReference = $escape((string) ($order['order_reference'] ?? ''));
         $safePaymentUrl = $escape($paymentUrl);
         $amount = number_format(((int) ($order['total_cents'] ?? 0)) / 100, 2, ',', ' ');
-        $title = $succeeded ? 'Paiement confirmé' : 'Paiement non abouti';
-        $subject = $succeeded ? 'Paiement confirmé · SurpriCase' : 'Votre paiement SurpriCase n’a pas abouti';
+        $title = $succeeded ? ($complimentary ? 'Commande validée' : 'Paiement confirmé') : 'Paiement non abouti';
+        $subject = $succeeded ? ($complimentary ? 'Votre commande SurpriCase est validée' : 'Paiement confirmé · SurpriCase') : 'Votre paiement SurpriCase n’a pas abouti';
         $rows = '';
         $textRows = [];
         foreach ($items as $item) {
@@ -204,10 +204,13 @@ final class Mailer
         }
 
         if ($succeeded) {
-            $message = $testMode
-                ? 'Le paiement de test a été confirmé par Stripe. Aucun argent réel ne sera prélevé. En mode de paiement réel, votre facture sera envoyée par e-mail dans les 24 à 48 heures suivant la confirmation.'
-                : 'Votre paiement a été confirmé par Stripe. Votre facture sera envoyée par e-mail dans les 24 à 48 heures.';
-            $bodyText = "Bonjour $firstName,\n\nVotre paiement pour la commande $safeReference est confirmé.\n\n".implode("\n", $textRows)."\nTotal : $amount €\n\n$message\n\nVous pouvez retrouver vos calendriers dans votre compte SurpriCase.\n\nÀ bientôt,\nL’équipe SurpriCase";
+            $message = $complimentary
+                ? 'Votre code promotionnel couvre le montant total de la commande. Aucun paiement Stripe n’a été nécessaire.'
+                : ($testMode
+                    ? 'Le paiement de test a été confirmé par Stripe. Aucun argent réel ne sera prélevé. En mode de paiement réel, votre facture sera envoyée par e-mail dans les 24 à 48 heures suivant la confirmation.'
+                    : 'Votre paiement a été confirmé par Stripe. Votre facture sera envoyée par e-mail dans les 24 à 48 heures.');
+            $confirmation = $complimentary ? 'Votre commande SurpriCase est validée.' : 'Votre paiement pour la commande '.$safeReference.' est confirmé.';
+            $bodyText = "Bonjour $firstName,\n\n$confirmation\n\n".implode("\n", $textRows)."\nTotal : $amount €\n\n$message\n\nVous pouvez retrouver vos calendriers dans votre compte SurpriCase.\n\nÀ bientôt,\nL’équipe SurpriCase";
             $action = '<p style="text-align:center;margin:26px 0"><a href="'.$safePaymentUrl.'" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Accéder à mes calendriers</a></p>';
         } else {
             $message = 'Stripe n’a pas confirmé le paiement de cette tentative. Vous pouvez vérifier votre moyen de paiement puis réessayer depuis votre compte.';

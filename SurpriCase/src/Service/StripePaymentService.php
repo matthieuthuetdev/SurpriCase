@@ -101,6 +101,58 @@ final class StripePaymentService
         return $this->setting('PAYMENT_MODE') ?: 'test';
     }
 
+    /** Completes fully discounted orders without opening a Stripe Checkout session. */
+    public function completePromoFreeOrders(int $userId, array $orderIds, array $billing, array $promoQuote, string $baseUrl): void
+    {
+        $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn (int $id): bool => $id > 0)));
+        sort($orderIds);
+        if ($orderIds === []) throw new \RuntimeException('Aucune commande ne peut être validée.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $marks = implode(',', array_fill(0, count($orderIds), '?'));
+            $query = $this->pdo->prepare("SELECT * FROM orders WHERE user_id = ? AND id IN ($marks) AND payment_status <> 'paid' AND status NOT IN ('cancelled','refunded') ORDER BY id FOR UPDATE");
+            $query->execute([$userId, ...$orderIds]);
+            $orders = $query->fetchAll();
+            $currentIds = array_map(static fn (array $order): int => (int) $order['id'], $orders);
+            if ($currentIds !== $orderIds) throw new \RuntimeException('Une commande a changé. Actualisez le récapitulatif.');
+
+            $total = array_sum(array_map(static fn (array $order): int => (int) $order['total_cents'], $orders));
+            $quotedIds = array_values(array_map('intval', $promoQuote['order_ids'] ?? []));
+            sort($quotedIds);
+            if ((int) ($promoQuote['total_cents'] ?? -1) !== $total
+                || $quotedIds !== $orderIds
+                || (int) ($promoQuote['discount_cents'] ?? 0) !== $total) {
+                throw new \RuntimeException('La remise ne couvre plus la totalité de la commande. Vérifiez de nouveau le code promotionnel.');
+            }
+
+            $active = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status IN ('creating','checkout_open')");
+            $active->execute([...$orderIds, ...$orderIds]);
+            if ((int) $active->fetchColumn() > 0) throw new \RuntimeException('Un paiement Stripe est déjà en cours pour cette commande. Terminez-le ou attendez son expiration.');
+
+            $anchor = $orders[0];
+            $idempotencyKey = hash('sha256', 'promo-free:'.$userId.':'.implode(',', $orderIds).':'.(int) $promoQuote['id'].':'.(int) ($promoQuote['redemption_id'] ?? 0));
+            $this->pdo->prepare("INSERT INTO payments (order_id, provider, idempotency_key, status, amount_cents, promotion_code, promo_code_id, discount_cents, currency, paid_at) VALUES (?, 'promo_free', ?, 'succeeded', 0, ?, ?, ?, 'EUR', CURRENT_TIMESTAMP)")
+                ->execute([(int) $anchor['id'], $idempotencyKey, (string) $promoQuote['code'], (int) $promoQuote['id'], $total]);
+            $paymentId = (int) $this->pdo->lastInsertId();
+            $this->promoCodes->attachToPayment($promoQuote, $paymentId, $userId, (int) ($promoQuote['discount_order_id'] ?? $anchor['id']));
+
+            $allocation = $this->pdo->prepare('INSERT INTO payment_order_allocations (payment_id, order_id, amount_cents) VALUES (?, ?, 0)');
+            foreach ($orders as $order) {
+                $allocation->execute([$paymentId, (int) $order['id']]);
+                $this->pdo->prepare("UPDATE orders SET status = 'paid', payment_status = 'paid', buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?")
+                    ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $order['id'], $userId]);
+            }
+            $this->promoCodes->finishPayment($paymentId, true);
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+
+        $this->notifyPaymentOutcome($paymentId, 'succeeded', $baseUrl);
+    }
+
     /** Creates or reuses an open Checkout Session for an owned order. */
     public function checkout(int $orderId, int $userId, array $items, string $baseUrl, ?array $promoQuote = null): string
     {
@@ -678,7 +730,7 @@ final class StripePaymentService
         if ($status === 'sent' || $status === 'sending') return;
         $this->pdo->prepare("UPDATE payment_notifications SET status = 'sending', attempts = attempts + 1, error_message = NULL WHERE payment_id = ? AND outcome = ?")
             ->execute([$paymentId, $outcome]);
-        $query = $this->pdo->prepare('SELECT p.order_id, p.discount_cents, p.promotion_code, o.* FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = ?');
+        $query = $this->pdo->prepare('SELECT p.order_id, p.discount_cents, p.promotion_code, p.provider, o.* FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = ?');
         $query->execute([$paymentId]);
         $order = $query->fetch();
         if (!$order) return;
@@ -694,7 +746,7 @@ final class StripePaymentService
         $order['total_cents'] = (int) $amount->fetchColumn();
         try {
             $path = $outcome === 'succeeded' ? '/tableau-de-bord' : '/commandes/'.(int) $order['order_id'].'/paiement';
-            $this->mailer->sendPaymentStatus((string) $order['buyer_email'], $order, $lines->fetchAll(), $outcome === 'succeeded', $this->mode() === 'test', rtrim($baseUrl, '/').$path);
+            $this->mailer->sendPaymentStatus((string) $order['buyer_email'], $order, $lines->fetchAll(), $outcome === 'succeeded', $order['provider'] === 'stripe_test', rtrim($baseUrl, '/').$path, $order['provider'] === 'promo_free');
             $this->pdo->prepare("UPDATE payment_notifications SET status = 'sent', sent_at = CURRENT_TIMESTAMP, error_message = NULL WHERE payment_id = ? AND outcome = ?")
                 ->execute([$paymentId, $outcome]);
         } catch (\Throwable $exception) {

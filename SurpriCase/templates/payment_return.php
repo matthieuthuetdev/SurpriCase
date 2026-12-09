@@ -3,8 +3,8 @@
   <?php if ($order['payment_status'] === 'paid'): ?>
     <div class="display-5 text-success mb-2" aria-hidden="true">✓</div><h1 class="h2">Paiement réussi !</h1>
     <p class="lead"><?= (int) ($paymentOrderCount ?? 1) > 1 ? 'Vous pouvez maintenant profiter de vos '.(int) $paymentOrderCount.' calendriers.' : 'Vous pouvez maintenant profiter de votre calendrier.' ?></p>
-    <p class="text-secondary">Stripe a confirmé le paiement de <?= number_format(((int) ($paymentAmountCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?> €. La confirmation ne dépend pas du délai de versement des fonds à votre banque.</p>
-    <?php if (($paymentMode ?? 'test') === 'test'): ?><p class="small text-secondary">C’était un paiement fictif en environnement de test : aucun argent réel n’a été prélevé.</p><?php else: ?><p class="small text-secondary">Votre facture sera envoyée par e-mail sous 24 à 48 h.</p><?php endif ?>
+    <?php if (((int) ($paymentAmountCents ?? 0)) === 0): ?><p class="text-secondary">Votre code promotionnel couvre le montant de la commande. Aucun paiement Stripe n’est nécessaire.</p><?php else: ?><p class="text-secondary">Stripe a confirmé le paiement de <?= number_format(((int) ($paymentAmountCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?> €. La confirmation ne dépend pas du délai de versement des fonds à votre banque.</p><?php endif ?>
+    <?php if (((int) ($paymentAmountCents ?? 0)) > 0 && ($paymentMode ?? 'test') === 'test'): ?><p class="small text-secondary">C’était un paiement fictif en environnement de test : aucun argent réel n’a été prélevé.</p><?php else: ?><p class="small text-secondary">Votre facture sera envoyée par e-mail sous 24 à 48 h.</p><?php endif ?>
     <a class="btn btn-love btn-lg mt-3" href="<?= $e($url('/tableau-de-bord')) ?>">Découvrir mes calendriers</a>
     <script>sessionStorage.removeItem('surpricase-payment-check-<?= (int) $orderId ?>');</script>
   <?php elseif (!empty($cancelled)): ?>

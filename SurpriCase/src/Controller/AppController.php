@@ -404,16 +404,16 @@ final class AppController
 
         $stats = [
             'calendar_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM calendars')->fetchColumn(),
-            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
             'test_order_count' => (int) $this->pdo->query("SELECT COUNT(DISTINCT p.order_id) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.provider = 'stripe_test' AND p.status = 'succeeded' AND o.status NOT IN ('cancelled','refunded')")->fetchColumn(),
             'pending_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
             'test_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(p.amount_cents),0) FROM payments p WHERE p.provider = 'stripe_test' AND p.status = 'succeeded'")->fetchColumn(),
-            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
-            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
+            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
-        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
         $paidCalendarUsers = $this->pdo->query("SELECT u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS paid_calendar_count FROM users u JOIN orders o ON o.user_id = u.id AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') JOIN order_items oi ON oi.order_id = o.id JOIN calendars c ON c.order_item_id = oi.id WHERE EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) GROUP BY u.id, u.first_name, u.last_name, u.email HAVING COUNT(DISTINCT c.id) > 0 ORDER BY paid_calendar_count DESC, u.last_name, u.first_name")->fetchAll();
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
@@ -618,15 +618,15 @@ final class AppController
 
         $stats = [
             'calendar_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM calendars')->fetchColumn(),
-            'paid_calendar_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
-            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_calendar_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
             'pending_order_count' => (int) $this->pdo->query("SELECT COUNT(*) FROM orders WHERE payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')")->fetchColumn(),
-            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
-            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
-            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded')")->fetchColumn(),
+            'paid_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
+            'forecast_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
+            'outstanding_revenue_cents' => (int) $this->pdo->query("SELECT COALESCE(SUM(o.total_cents),0) FROM orders o WHERE o.payment_status <> 'paid' AND o.payment_status NOT IN ('cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded')")->fetchColumn(),
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
-        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
         $campaigns = $this->pdo->query('SELECT id, subject, status, recipient_count, sent_count, failed_count, created_at, sent_at FROM newsletter_campaigns ORDER BY id DESC LIMIT 30')->fetchAll();
         $scheduledInvitations = $this->pdo->query("SELECT id, recipient_first_name, recipient_email, owner_name, scheduled_at, status, error_message FROM scheduled_calendar_invitations WHERE status IN ('queued','sending') ORDER BY scheduled_at, id")->fetchAll();
         $queuedInvitationCount = count(array_filter($scheduledInvitations, static fn (array $invitation): bool => $invitation['status'] === 'queued'));
@@ -742,7 +742,7 @@ final class AppController
                 $flashType = 'danger';
                 $message = 'Ce compte ne figure pas parmi les bêta-testeurs actifs.';
             } else {
-                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider <> 'stripe_test' AND p.status = 'succeeded'");
+                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe' AND p.status = 'succeeded'");
                 $realPaid->execute([$userId]);
                 if ((int) $realPaid->fetchColumn() > 0) {
                     $flashType = 'danger';
@@ -777,7 +777,7 @@ final class AppController
                 $flashType = 'warning';
                 $message = 'Ce compte ne figure pas parmi les bêta-testeurs ayant accepté l’invitation.';
             } else {
-                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider <> 'stripe_test' AND p.status = 'succeeded'");
+                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe' AND p.status = 'succeeded'");
                 $realPaid->execute([$userId]);
                 if ((int) $realPaid->fetchColumn() > 0) {
                     $flashType = 'danger';
@@ -1043,7 +1043,6 @@ final class AppController
                     }
                 }
             } else {
-                if ($betaBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
                 if ($promoCode !== '') {
                     try {
                         $promoQuote = $this->promoCodes->quoteOrders((int) $user['id'], $orderIds, $promoCode);
@@ -1053,6 +1052,8 @@ final class AppController
                         $paymentError = $exception->getMessage();
                     }
                 }
+                $promoFree = $promoQuote !== null && $totalCents - (int) $promoQuote['discount_cents'] === 0;
+                if ($betaBlocked && !$promoFree) return new Response('Le paiement de test est réservé aux bêta-testeurs.', 403);
                 if ($paymentError === null && ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === '' || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === ''))) {
                     $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
                 }
@@ -1060,6 +1061,11 @@ final class AppController
                     $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
                         ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $user['id']]);
                     try {
+                        if ($promoFree) {
+                            $this->stripePayments->completePromoFreeOrders((int) $user['id'], $orderIds, $billing, $promoQuote, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'));
+                            $session->remove($promoSessionKey);
+                            return $this->redirect('/commandes/'.(int) $orders[0]['id'].'/retour?gratuit=1', $request);
+                        }
                         $url = $this->stripePayments->checkoutBalance((int) $user['id'], $billing, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'), $promoQuote);
                         return new Response('', 303, ['Location' => $url]);
                     } catch (\Throwable $exception) {
@@ -1078,11 +1084,14 @@ final class AppController
             }
         }
         $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
+        $promoFree = $promoQuote !== null && $totalCents - $discountCents === 0;
+        if ($promoFree) $betaBlocked = false;
         return $this->page($request, 'payment_balance', [
             'user' => $user, 'orders' => $orders, 'totalCents' => $totalCents, 'billing' => $billing,
             'paymentError' => $paymentError, 'paymentsConfigured' => $this->stripePayments->configured(),
             'paymentMode' => $this->stripePayments->mode(), 'betaAccessBlocked' => $betaBlocked,
             'promoCode' => $promoCode, 'promoQuote' => $promoQuote, 'discountedTotalCents' => max(0, $totalCents - $discountCents),
+            'promoFree' => $promoFree,
         ]);
     }
 
@@ -1160,7 +1169,6 @@ final class AppController
                     }
                 }
             } else {
-                if ($betaAccessBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
                 if ($promoCode !== '') {
                     try {
                         $promoQuote = $this->promoCodes->quote((int) $user['id'], $orderId, $promoCode);
@@ -1170,6 +1178,8 @@ final class AppController
                         $paymentError = $exception->getMessage();
                     }
                 }
+                $promoFree = $promoQuote !== null && (int) $order['total_cents'] - (int) $promoQuote['discount_cents'] === 0;
+                if ($betaAccessBlocked && !$promoFree) return new Response('Le paiement de test est réservé aux bêta-testeurs.', 403);
                 if ($paymentError === null && ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === ''
                     || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === ''))) {
                     $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
@@ -1187,6 +1197,11 @@ final class AppController
                     }
                     try {
                         $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                        if ($promoFree) {
+                            $this->stripePayments->completePromoFreeOrders((int) $user['id'], [$orderId], $billing, $promoQuote, $baseUrl);
+                            $session->remove($promoSessionKey);
+                            return $this->redirect('/commandes/'.$orderId.'/retour?gratuit=1', $request);
+                        }
                         $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl, $promoQuote);
                         return new Response('', 303, ['Location' => $checkoutUrl]);
                     } catch (\Throwable $exception) {
@@ -1206,6 +1221,8 @@ final class AppController
         }
 
         $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
+        $promoFree = $promoQuote !== null && (int) $order['total_cents'] - $discountCents === 0;
+        if ($promoFree) $betaAccessBlocked = false;
         return $this->page($request, 'payment_unavailable', [
             'user' => $user, 'order' => $order, 'items' => $items, 'summaryItems' => array_values($summaryItems),
             'paymentsEnabled' => $this->stripePayments->enabled(), 'paymentsConfigured' => $this->stripePayments->configured(),
@@ -1213,6 +1230,7 @@ final class AppController
             'paymentError' => $paymentError, 'billing' => $billing, 'promoCode' => $promoCode, 'promoQuote' => $promoQuote,
             'otherUnpaidOrderCount' => $otherUnpaidOrderCount,
             'discountedTotalCents' => max(0, (int) $order['total_cents'] - $discountCents),
+            'promoFree' => $promoFree,
         ]);
     }
 
@@ -1231,6 +1249,14 @@ final class AppController
         $sessionId = trim((string) $request->query->get('session_id', ''));
         $paymentOrderCount = 1;
         $paymentAmountCents = (int) $order['total_cents'];
+        $freePayment = $this->pdo->prepare("SELECT p.id FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id = ? OR a.order_id = ?) AND p.provider = 'promo_free' AND p.status = 'succeeded' ORDER BY p.id DESC LIMIT 1");
+        $freePayment->execute([$orderId, $orderId]);
+        if ($freePaymentId = $freePayment->fetchColumn()) {
+            $paymentAmountCents = 0;
+            $freeCount = $this->pdo->prepare('SELECT COUNT(*) FROM payment_order_allocations WHERE payment_id = ?');
+            $freeCount->execute([(int) $freePaymentId]);
+            $paymentOrderCount = max(1, (int) $freeCount->fetchColumn());
+        }
         if ($sessionId !== '') {
             try {
                 $this->stripePayments->confirmCheckoutReturn($orderId, (int) $user['id'], $sessionId, $baseUrl);

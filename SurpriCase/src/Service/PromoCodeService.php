@@ -184,7 +184,7 @@ final class PromoCodeService
         $percent = filter_var($data['discount_percent'] ?? null, FILTER_VALIDATE_INT);
         $scope = (string) ($data['applies_to'] ?? '');
         if (!preg_match('/^[A-Z0-9_-]{3,60}$/', $code)) throw new \InvalidArgumentException('Le code doit contenir de 3 à 60 lettres, chiffres, tirets ou tirets bas.');
-        if ($percent === false || $percent < 1 || $percent > 99) throw new \InvalidArgumentException('Le pourcentage doit être compris entre 1 et 99 afin de conserver un paiement Stripe positif.');
+        if ($percent === false || $percent < 1 || $percent > 100) throw new \InvalidArgumentException('Le pourcentage doit être compris entre 1 et 100. Une remise totale valide la commande sans passer par Stripe.');
         if (!in_array($scope, ['cheapest_calendar', 'order_total'], true)) throw new \InvalidArgumentException('Choisissez une portée de remise valide.');
 
         try {
