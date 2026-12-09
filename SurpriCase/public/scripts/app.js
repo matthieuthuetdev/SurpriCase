@@ -1,4 +1,60 @@
 document.addEventListener('click', async (event) => {
+  const lotteryOpen = event.target.closest('[data-lottery-open]');
+  if (lotteryOpen) {
+    const root = lotteryOpen.closest('[data-lottery-event]');
+    const modal = document.getElementById('lotteryWinModal');
+    const error = modal?.querySelector('[data-lottery-error]');
+    if (error) error.hidden = true;
+    lotteryOpen.classList.add('is-opening');
+    window.setTimeout(() => {
+      lotteryOpen.closest('[data-lottery-stage]')?.classList.add('is-opened');
+      const confetti = document.querySelector('[data-lottery-confetti]');
+      if (confetti) {
+        confetti.replaceChildren(...Array.from({length: 42}, (_, index) => {
+          const piece = document.createElement('span');
+          piece.style.setProperty('--confetti-x', Math.random() * 100 + 'vw');
+          piece.style.setProperty('--confetti-rotate', Math.random() * 360 + 'deg');
+          piece.style.setProperty('--confetti-color', ['#a92f45','#d59a2a','#e8cfa1','#49786a','#e2774e'][index % 5]);
+          piece.style.animationDelay = Math.random() * .45 + 's';
+          confetti.append(piece);
+          return piece;
+        }));
+        confetti.removeAttribute('hidden');
+      }
+      if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).show();
+      window.setTimeout(() => confetti?.setAttribute('hidden', ''), 2400);
+    }, 650);
+    return;
+  }
+
+  const lotteryConfirm = event.target.closest('[data-lottery-confirm]');
+  if (lotteryConfirm) {
+    const root = document.querySelector('[data-lottery-event]');
+    const state = root?.lotteryState;
+    const error = document.querySelector('[data-lottery-error]');
+    if (!root || !state?.pending) return;
+    lotteryConfirm.disabled = true;
+    try {
+      const response = await fetch(root.dataset.claimUrl.replace('{id}', encodeURIComponent(state.pending.id)), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'},
+        body: new URLSearchParams({_token: root.dataset.token}),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Le ticket n\'a pas pu etre enregistre. Reessayez.');
+      state.tickets = result.tickets;
+      state.pending = null;
+      const modal = document.getElementById('lotteryWinModal');
+      if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).hide();
+      root.querySelector('[data-lottery-stage]')?.setAttribute('hidden', '');
+      root.querySelector('[data-lottery-progress]').textContent = 'Vous avez ' + result.tickets + ' ticket' + (result.tickets > 1 ? 's' : '') + ' sur 5.' + (result.tickets === 5 ? ' Maximum de tickets atteint !' : ' Une prochaine boite pourra apparaitre au prochain passage horaire.');
+    } catch (exception) {
+      if (error) { error.textContent = exception.message; error.hidden = false; }
+    } finally {
+      lotteryConfirm.disabled = false;
+    }
+  }
+
   const futureDoor = event.target.closest('.recipient-door.door-locked');
   if (futureDoor) {
     event.preventDefault();
@@ -45,6 +101,63 @@ document.addEventListener('click', async (event) => {
     status.textContent = 'Lien copié dans le presse-papiers.';
   } catch (_) { status.textContent = 'Copiez le lien sélectionné.'; input.focus(); input.select(); }
 });
+
+(() => {
+  const root = document.querySelector('[data-lottery-event]');
+  if (!root) return;
+  const stage = root.querySelector('[data-lottery-stage]');
+  const progress = root.querySelector('[data-lottery-progress]');
+  const loginHint = root.querySelector('[data-lottery-login]');
+  const boxCount = root.querySelector('[data-lottery-box-count]');
+  document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
+    root.querySelector('[data-lottery-stage]')?.classList.remove('is-opened');
+    root.querySelector('[data-lottery-open]')?.classList.remove('is-opening');
+  });
+  let visibleDropId = null;
+  async function refreshLottery() {
+    try {
+      const response = await fetch(root.dataset.statusUrl, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      if (!response.ok) return;
+      const state = await response.json();
+      root.lotteryState = state;
+      root.hidden = false;
+      if (!state.authenticated) {
+        loginHint.hidden = false;
+        progress.textContent = 'Connectez-vous pour participer et conserver vos tickets pour le tirage.';
+        return;
+      }
+      loginHint.hidden = true;
+      progress.textContent = 'Vos tickets : ' + state.tickets + ' / 5.' + (state.tickets >= 5 ? ' Maximum atteint.' : '');
+      if (state.pending) {
+        stage.hidden = false;
+        if (visibleDropId !== state.pending.id) {
+          visibleDropId = state.pending.id;
+          const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - state.pending.scheduledAt);
+          const duration = 45;
+          const remainingSeconds = Math.max(0, duration - elapsed);
+          const progressRatio = Math.min(1, elapsed / duration);
+          stage.classList.remove('is-landed', 'is-falling');
+          stage.style.setProperty('--drop-start', '10vh');
+          stage.style.setProperty('--drop-end', (10 + 78 * progressRatio) + 'vh');
+          stage.style.setProperty('--drop-duration', remainingSeconds + 's');
+          void stage.offsetHeight;
+          if (progressRatio >= 1) stage.classList.add('is-landed');
+          else window.requestAnimationFrame(() => {
+            stage.classList.add('is-falling');
+            window.setTimeout(() => { stage.classList.remove('is-falling'); stage.classList.add('is-landed'); }, remainingSeconds * 1000);
+          });
+        }
+        const remaining = Math.max(1, 5 - Math.floor(Math.min(1, (Date.now() / 1000 - state.pending.scheduledAt) / 45) * 4));
+        boxCount.textContent = remaining + ' ticket' + (remaining > 1 ? 's' : '') + ' in the box';
+      } else {
+        stage.hidden = true;
+        visibleDropId = null;
+      }
+    } catch (error) {}
+  }
+  refreshLottery();
+  window.setInterval(refreshLottery, 15000);
+})();
 
 function updateCart(form) {
   const fields = [...form.querySelectorAll('[data-quantity]')];

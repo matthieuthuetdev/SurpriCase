@@ -10,6 +10,7 @@
   <link href="<?= $e($url('/styles/shop.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/recipient.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/orders.css')) ?>" rel="stylesheet">
+  <link href="<?= $e($url('/styles/lottery.css')) ?>" rel="stylesheet">
 </head>
 <body>
 <?php if (empty($hideSiteChrome)): ?>

@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.12.0',
+    'current' => '1.13.0',
     'releases' => [
+        [
+            'version' => '1.13.0',
+            'date' => '2026-12-09',
+            'summary' => 'Ajout du jeu des tickets de Noel : boite horaire des 22 h 25, ticket conserve et recuperable apres son atterrissage.',
+        ],
         [
             'version' => '1.12.0',
             'date' => '2026-12-09',

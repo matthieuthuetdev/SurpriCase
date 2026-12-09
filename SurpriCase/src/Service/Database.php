@@ -52,6 +52,31 @@ final class Database
                 email VARCHAR(254) NOT NULL UNIQUE,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_drops (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                scheduled_at DATETIME NOT NULL,
+                status ENUM('pending','claimed') NOT NULL DEFAULT 'pending',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                claimed_at DATETIME NULL,
+                UNIQUE KEY uniq_lottery_user_hour (user_id, scheduled_at),
+                INDEX idx_lottery_drop_pending (user_id, status),
+                CONSTRAINT fk_lottery_drop_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_settings (
+                id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+                starts_at DATETIME NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_tickets (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                drop_id BIGINT UNSIGNED NOT NULL UNIQUE,
+                ticket_code CHAR(32) CHARACTER SET ascii NOT NULL UNIQUE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_lottery_tickets_user (user_id, created_at),
+                CONSTRAINT fk_lottery_ticket_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_lottery_ticket_drop FOREIGN KEY (drop_id) REFERENCES lottery_drops(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS payment_beta_testers (
                 user_id INT UNSIGNED NOT NULL PRIMARY KEY,
                 added_by_user_id INT UNSIGNED NOT NULL,
@@ -554,6 +579,11 @@ final class Database
         foreach ($schema as $statement) {
             $this->pdo->exec($statement);
         }
+
+        $startDate = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
+        if ($startDate->format('H:i:s') >= '22:25:00') $startDate = $startDate->modify('+1 day');
+        $startAt = $startDate->setTime(22, 25)->format('Y-m-d H:i:s');
+        $this->pdo->prepare('INSERT IGNORE INTO lottery_settings (id, starts_at) VALUES (1, ?)')->execute([$startAt]);
 
         $this->ensureColumn('payments', 'promotion_code', 'VARCHAR(100) NULL');
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
