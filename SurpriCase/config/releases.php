@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.14.0',
+    'current' => '1.15.0',
     'releases' => [
+        [
+            'version' => '1.15.0',
+            'date' => '2026-12-09',
+            'summary' => 'Le compte a rebours de la premiere boite demarre a l arrivee sur l accueil : delai aleatoire de 22 min 30 a 23 min et annulation si la page est quittee avant la chute.',
+        ],
         [
             'version' => '1.14.0',
             'date' => '2026-12-09',

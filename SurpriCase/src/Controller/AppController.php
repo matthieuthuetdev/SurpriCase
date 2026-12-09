@@ -49,45 +49,69 @@ final class AppController
     {
         $userId = $this->currentUserId($request);
         if (!$userId) {
-            return $this->json(['authenticated' => false, 'tickets' => 0, 'pending' => null]);
+            return $this->json(['authenticated' => false, 'tickets' => 0, 'pending' => null, 'nextAt' => null]);
         }
 
+        $visitToken = strtolower(trim((string) $request->query->get('visit', '')));
+        $validVisitToken = preg_match('/^[a-f0-9]{32}$/', $visitToken) === 1;
         $now = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
-        $ticketQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
-        $ticketQuery->execute([$userId]);
-        $ticketCount = (int) $ticketQuery->fetchColumn();
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([$userId]);
 
-        $pendingQuery = $this->pdo->prepare("SELECT id, scheduled_at FROM lottery_drops WHERE user_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1");
-        $pendingQuery->execute([$userId]);
-        $pending = $pendingQuery->fetch() ?: null;
+            $ticketQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
+            $ticketQuery->execute([$userId]);
+            $ticketCount = (int) $ticketQuery->fetchColumn();
 
-        // A drop is created when a signed-in visitor is on the site at minute 25.
-        // The first drop is at 22:25; subsequent drops recur at :25 every hour.
-        $startQuery = $this->pdo->query('SELECT starts_at FROM lottery_settings WHERE id = 1');
-        $startsAt = $startQuery->fetchColumn();
-        if (!$pending && $ticketCount < 5 && (int) $now->format('i') === 25 && $startsAt && $now >= new \DateTimeImmutable((string) $startsAt, new \DateTimeZone('Europe/Paris'))) {
-            $scheduledAt = $now->setTime((int) $now->format('H'), 25, 0)->format('Y-m-d H:i:s');
-            $this->pdo->prepare("INSERT IGNORE INTO lottery_drops (user_id, scheduled_at) VALUES (?, ?)")->execute([$userId, $scheduledAt]);
+            $pendingQuery = $this->pdo->prepare("SELECT id, scheduled_at FROM lottery_drops WHERE user_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1");
             $pendingQuery->execute([$userId]);
             $pending = $pendingQuery->fetch() ?: null;
-        }
 
-        $nextAt = null;
-        if (!$pending && $ticketCount < 5 && $startsAt) {
-            $nextDrop = $now->setTime((int) $now->format('H'), 25, 0);
-            if ($nextDrop <= $now) $nextDrop = $nextDrop->modify('+1 hour');
-            $startTime = new \DateTimeImmutable((string) $startsAt, new \DateTimeZone('Europe/Paris'));
-            if ($nextDrop < $startTime) $nextDrop = $startTime;
-            $nextAt = $nextDrop->getTimestamp();
-        }
+            if ($request->query->getBoolean('cancel') && $validVisitToken) {
+                if (!$pending) {
+                    $this->pdo->prepare('DELETE FROM lottery_user_schedules WHERE user_id = ? AND visit_token = ?')->execute([$userId, $visitToken]);
+                }
+                $this->pdo->commit();
+                return $this->json(['authenticated' => true, 'cancelled' => !$pending]);
+            }
 
-        return $this->json([
-            'authenticated' => true,
-            'tickets' => $ticketCount,
-            'maximum' => 5,
-            'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp()] : null,
-            'nextAt' => $nextAt,
-        ]);
+            $scheduleQuery = $this->pdo->prepare('SELECT visit_token, next_drop_at FROM lottery_user_schedules WHERE user_id = ?');
+            $scheduleQuery->execute([$userId]);
+            $schedule = $scheduleQuery->fetch() ?: null;
+            if ($ticketCount < 5 && $validVisitToken && (!$schedule || !hash_equals((string) $schedule['visit_token'], $visitToken))) {
+                $nextDrop = $now->modify('+'.random_int(1350, 1380).' seconds');
+                $this->pdo->prepare('INSERT INTO lottery_user_schedules (user_id, visit_token, next_drop_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE visit_token = VALUES(visit_token), next_drop_at = VALUES(next_drop_at)')
+                    ->execute([$userId, $visitToken, $nextDrop->format('Y-m-d H:i:s')]);
+                $schedule = ['visit_token' => $visitToken, 'next_drop_at' => $nextDrop->format('Y-m-d H:i:s')];
+            }
+
+            if (!$pending && $ticketCount < 5 && $validVisitToken && $schedule) {
+                $scheduledAt = new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris'));
+                if ($now >= $scheduledAt) {
+                    $this->pdo->prepare("INSERT IGNORE INTO lottery_drops (user_id, scheduled_at) VALUES (?, ?)")
+                        ->execute([$userId, $scheduledAt->format('Y-m-d H:i:s')]);
+                    $this->pdo->prepare('UPDATE lottery_user_schedules SET next_drop_at = ? WHERE user_id = ?')
+                        ->execute([$scheduledAt->modify('+1 hour')->format('Y-m-d H:i:s'), $userId]);
+                    $pendingQuery->execute([$userId]);
+                    $pending = $pendingQuery->fetch() ?: null;
+                }
+            }
+
+            $scheduleQuery->execute([$userId]);
+            $schedule = $scheduleQuery->fetch() ?: null;
+            $this->pdo->commit();
+
+            return $this->json([
+                'authenticated' => true,
+                'tickets' => $ticketCount,
+                'maximum' => 5,
+                'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp()] : null,
+                'nextAt' => (!$pending && $ticketCount < 5 && $schedule) ? (new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp() : null,
+            ]);
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
     }
 
     #[Route('/loterie/boite/{id}/recuperer', name: 'lottery_box_claim', requirements: ['id' => '\\d+'], methods: ['POST'])]
@@ -99,13 +123,13 @@ final class AppController
 
         try {
             $this->pdo->beginTransaction();
+            $this->pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([(int) $user['id']]);
             $dropQuery = $this->pdo->prepare("SELECT id FROM lottery_drops WHERE id = ? AND user_id = ? AND status = 'pending' FOR UPDATE");
             $dropQuery->execute([$id, (int) $user['id']]);
             if (!$dropQuery->fetchColumn()) {
                 $this->pdo->rollBack();
                 return $this->json(['success' => false, 'message' => 'Cette boite nest plus disponible.'], 404);
             }
-            $this->pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([(int) $user['id']]);
             $countQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
             $countQuery->execute([(int) $user['id']]);
             $ticketCount = (int) $countQuery->fetchColumn();
@@ -117,6 +141,14 @@ final class AppController
 
             $this->pdo->prepare("INSERT INTO lottery_tickets (user_id, drop_id, ticket_code) VALUES (?, ?, ?)")->execute([(int) $user['id'], $id, bin2hex(random_bytes(16))]);
             $this->pdo->prepare("UPDATE lottery_drops SET status = 'claimed', claimed_at = NOW() WHERE id = ?")->execute([$id]);
+            $nextDropAt = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris')))->modify('+1 hour')->format('Y-m-d H:i:s');
+            $visitToken = strtolower(trim((string) $request->request->get('visit', '')));
+            if (preg_match('/^[a-f0-9]{32}$/', $visitToken)) {
+                $this->pdo->prepare('INSERT INTO lottery_user_schedules (user_id, visit_token, next_drop_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE visit_token = VALUES(visit_token), next_drop_at = VALUES(next_drop_at)')
+                    ->execute([(int) $user['id'], $visitToken, $nextDropAt]);
+            } else {
+                $this->pdo->prepare('UPDATE lottery_user_schedules SET next_drop_at = ? WHERE user_id = ?')->execute([$nextDropAt, (int) $user['id']]);
+            }
             $this->pdo->commit();
 
             return $this->json(['success' => true, 'tickets' => $ticketCount + 1, 'maximum' => 5]);

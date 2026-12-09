@@ -38,7 +38,7 @@ document.addEventListener('click', async (event) => {
       const response = await fetch(root.dataset.claimUrl.replace('{id}', encodeURIComponent(state.pending.id)), {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'},
-        body: new URLSearchParams({_token: root.dataset.token}),
+        body: new URLSearchParams({_token: root.dataset.token, visit: root.dataset.lotteryVisit}),
       });
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.message || 'Le ticket n\'a pas pu etre enregistre. Reessayez.');
@@ -106,8 +106,7 @@ document.addEventListener('click', async (event) => {
   const root = document.querySelector('[data-lottery-event]');
   const voiceButton = document.querySelector('[data-lottery-voice]');
   const voiceStatus = document.querySelector('[data-lottery-voice-status]');
-  const endpoint = voiceButton?.dataset.statusUrl || root?.dataset.statusUrl;
-  if (!endpoint) return;
+  if (!voiceButton && !root) return;
 
   const stage = root?.querySelector('[data-lottery-stage]');
   const progress = root?.querySelector('[data-lottery-progress]');
@@ -134,6 +133,15 @@ document.addEventListener('click', async (event) => {
     }
   });
 
+  if (!root) return;
+  const endpoint = root.dataset.statusUrl;
+  const visitToken = Array.from({length: 16}, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+  root.dataset.lotteryVisit = visitToken;
+  const requestEndpoint = endpoint + '?visit=' + encodeURIComponent(visitToken);
+  window.addEventListener('pagehide', () => {
+    fetch(requestEndpoint + '&cancel=1', {method: 'GET', cache: 'no-store', keepalive: true, headers: {'Accept': 'application/json'}}).catch(() => {});
+  });
+
   function announceIfImminent(state) {
     if (!voiceEnabled || !state.authenticated || state.tickets >= 5 || !state.nextAt || !('speechSynthesis' in window)) return;
     const secondsLeft = state.nextAt - Math.floor(Date.now() / 1000);
@@ -155,7 +163,7 @@ document.addEventListener('click', async (event) => {
 
   async function refreshLottery() {
     try {
-      const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      const response = await fetch(requestEndpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       if (!response.ok) return;
       const state = await response.json();
       announceIfImminent(state);

@@ -4,7 +4,7 @@
   <div class="lottery-event-copy">
     <p class="eyebrow mb-1">Le jeu des tickets de No&euml;l</p>
     <h2 class="h4 mb-2">Une bo&icirc;te surprise peut tomber !</h2>
-    <p class="mb-0">&Agrave; partir de 22 h 25, une bo&icirc;te surprise peut appara&icirc;tre, puis revenir chaque heure tant que vous n&#39;avez pas cinq tickets. Ouvrez-la pour tenter votre chance : le tirage au sort du 25 d&eacute;cembre d&eacute;signera la personne qui gagnera le remboursement d&#39;un de ses calendriers.</p>
+    <p class="mb-0">Pour les comptes connect&eacute;s, le compte &agrave; rebours d&eacute;marre en arrivant sur cette page : la premi&egrave;re bo&icirc;te appara&icirc;t au hasard entre 22 min 30 s et 23 min apr&egrave;s votre arriv&eacute;e. Apr&egrave;s avoir actualis&eacute; la page, restez sur l'accueil jusqu'&agrave; la chute : si vous le quittez avant, cette bo&icirc;te sera perdue. Une bo&icirc;te d&eacute;j&agrave; apparue reste en bas de l'&eacute;cran jusqu'&agrave; ce que vous la r&eacute;cup&eacute;riez. Une nouvelle bo&icirc;te peut ensuite appara&icirc;tre chaque heure, jusqu'&agrave; cinq tickets. Le 25 d&eacute;cembre, un tirage au sort d&eacute;signera la personne qui gagnera le remboursement d'un calendrier.</p>
     <p class="small text-secondary mt-2 mb-0" data-lottery-progress></p>
   </div>
   <div class="lottery-box-stage" data-lottery-stage hidden>
