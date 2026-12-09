@@ -152,6 +152,21 @@ final class Mailer
         $this->send($recipient, 'Vos tests bêta SurpriCase', $text, $html);
     }
 
+    public function sendPaymentBetaThankYou(string $recipient, string $firstName, int $calendarCount, int $orderCount, int $creditPurchaseCount): void
+    {
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $name = $escape($firstName !== '' ? $firstName : 'bonjour');
+        $creditLineHtml = $creditPurchaseCount > 0
+            ? '<li>'.$creditPurchaseCount.' recharge(s) IA de test ont été annulées et les crédits achetés pendant la bêta ont été retirés.</li>'
+            : '';
+        $creditLineText = $creditPurchaseCount > 0
+            ? "- $creditPurchaseCount recharge(s) IA de test ont été annulées et les crédits achetés pendant la bêta ont été retirés.\n"
+            : '';
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="margin:0;padding:28px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden"><tr><td style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</td></tr><tr><td style="padding:30px"><p style="margin:0 0 10px;color:#9e3447;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase">Merci pour votre aide</p><h1 style="margin:0 0 18px;font-size:25px;line-height:1.3">Merci d’avoir participé à la bêta !</h1><p>Bonjour '.$name.',</p><p style="font-size:15px;line-height:1.65">Un grand merci d’avoir participé au programme bêta de SurpriCase et d’avoir pris le temps de tester les paiements. Vos retours nous aident à améliorer le site.</p><div style="margin:22px 0;padding:18px;background:#fff7f5;border:1px solid #eadfda;border-radius:12px"><p style="margin:0 0 8px">Pour vous remercier, voici votre code promotionnel :</p><p style="margin:0;color:#9e3447;font-size:28px;font-weight:700;letter-spacing:2px">MERCI25</p><p style="margin:8px 0 0">Il offre 20 % de réduction sur le montant total d’une commande, une seule fois par compte.</p></div><h2 style="font-size:18px">Actions effectuées sur votre compte</h2><ul style="padding-left:22px;line-height:1.7"><li>'.$orderCount.' commande(s) de test et les '.$calendarCount.' calendrier(s) associé(s) ont été remis en attente de paiement.</li>'.$creditLineHtml.'<li>Votre compte a été retiré du programme bêta. Aucun paiement test ne correspond à un prélèvement réel.</li></ul><p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#61575a">Encore merci pour votre aide !<br><strong>L’équipe SurpriCase</strong></p></td></tr></table><p style="margin:16px auto 0;max-width:620px;text-align:center;font-size:12px;color:#8a7d80">E-mail automatique de SurpriCase.</p></body></html>';
+        $text = "Bonjour $firstName,\n\nUn grand merci d’avoir participé au programme bêta de SurpriCase et d’avoir pris le temps de tester les paiements. Vos retours nous aident à améliorer le site.\n\nPour vous remercier, voici votre code promotionnel : MERCI25. Il offre 20 % de réduction sur le montant total d’une commande, une seule fois par compte.\n\nActions effectuées sur votre compte :\n- $orderCount commande(s) de test et les $calendarCount calendrier(s) associé(s) ont été remis en attente de paiement.\n$creditLineText- Votre compte a été retiré du programme bêta. Aucun paiement test ne correspond à un prélèvement réel.\n\nEncore merci pour votre aide !\nL’équipe SurpriCase";
+        $this->send($recipient, 'Merci pour votre participation à la bêta SurpriCase', $text, $html);
+    }
+
     public function sendBetaReport(string $recipient, string $report, int $respondentCount): void
     {
         $safe = nl2br(htmlspecialchars($report, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));

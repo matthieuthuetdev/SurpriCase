@@ -5,8 +5,18 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.10.0',
+    'current' => '1.12.0',
     'releases' => [
+        [
+            'version' => '1.12.0',
+            'date' => '2026-12-09',
+            'summary' => 'Ajout du remerciement des bêta-testeurs : code MERCI25 à 20 %, réinitialisation de leurs paiements de test et retrait du programme après envoi du courriel.',
+        ],
+        [
+            'version' => '1.11.0',
+            'date' => '2026-12-09',
+            'summary' => 'Harmonisation des paiements individuels et groupés : code promotionnel, informations de facturation gérées par SurpriCase et limite d’utilisation par compte.',
+        ],
         [
             'version' => '1.10.0',
             'date' => '2026-12-09',

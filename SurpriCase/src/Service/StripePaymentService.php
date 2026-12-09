@@ -198,7 +198,6 @@ final class StripePaymentService
                     'customer_email' => (string) $order['buyer_email'],
                     'client_reference_id' => (string) $order['order_reference'],
                     'line_items' => $lineItems,
-                    'billing_address_collection' => 'auto',
                     'success_url' => rtrim($baseUrl, '/').'/commandes/'.$orderId.'/retour?session_id={CHECKOUT_SESSION_ID}',
                     'cancel_url' => rtrim($baseUrl, '/').'/commandes/'.$orderId.'/retour?annule=1',
                     'payment_intent_data' => [
@@ -232,7 +231,7 @@ final class StripePaymentService
     }
 
     /** Creates one Stripe Checkout for every currently unpaid order owned by the account. */
-    public function checkoutBalance(int $userId, array $billing, string $baseUrl): string
+    public function checkoutBalance(int $userId, array $billing, string $baseUrl, ?array $promoQuote = null): string
     {
         if (!$this->configured()) throw new \RuntimeException('Le paiement Stripe est désactivé ou sa configuration est incomplète.');
         $this->pdo->beginTransaction();
@@ -248,39 +247,47 @@ final class StripePaymentService
             $active = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status IN ('creating','checkout_open')");
             $active->execute(array_merge($orderIds, $orderIds));
             if ((int) $active->fetchColumn() > 0) throw new \RuntimeException('Un paiement est déjà en cours pour une de ces commandes. Terminez-le ou attendez son expiration avant de régler le solde.');
-            $itemQuery = $this->pdo->prepare("SELECT oi.*, o.order_reference FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.order_id IN ($marks) ORDER BY oi.id");
-            $itemQuery->execute($orderIds);
-            $items = $itemQuery->fetchAll();
             $total = array_sum(array_map(static fn(array $o): int => (int) $o['total_cents'], $orders));
             if ($total < 1) throw new \RuntimeException('Le solde de ces commandes est nul.');
+            $currentOrderIds = array_map('intval', $orderIds);
+            if ($promoQuote !== null && (($promoQuote['order_ids'] ?? []) !== $currentOrderIds || (int) ($promoQuote['total_cents'] ?? -1) !== $total)) {
+                throw new \RuntimeException('Le montant des commandes a changé. Vérifiez de nouveau le code promotionnel.');
+            }
+            $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
+            if ($discountCents < 0 || $discountCents >= $total) throw new \RuntimeException('La remise doit laisser un montant positif à régler.');
+            $netTotal = $total - $discountCents;
             $anchor = $orders[0];
             $provider = $this->provider();
             $idempotencyKey = hash('sha256', $userId.':balance:'.implode(',', $orderIds).':'.bin2hex(random_bytes(16)));
             $this->pdo->prepare("INSERT INTO payments (order_id, provider, idempotency_key, status, amount_cents, currency) VALUES (?, ?, ?, 'creating', ?, 'EUR')")
-                ->execute([(int) $anchor['id'], $provider, $idempotencyKey, $total]);
+                ->execute([(int) $anchor['id'], $provider, $idempotencyKey, $netTotal]);
             $paymentId = (int) $this->pdo->lastInsertId();
+            if ($promoQuote !== null) $this->promoCodes->attachToPayment($promoQuote, $paymentId, $userId, (int) ($promoQuote['discount_order_id'] ?? $anchor['id']));
             $allocation = $this->pdo->prepare('INSERT INTO payment_order_allocations (payment_id, order_id, amount_cents) VALUES (?, ?, ?)');
+            $discountLeft = $discountCents;
+            $discountOrderId = (int) ($promoQuote['discount_order_id'] ?? $anchor['id']);
             foreach ($orders as $order) {
-                $allocation->execute([$paymentId, (int) $order['id'], (int) $order['total_cents']]);
+                $orderAmount = (int) $order['total_cents'];
+                $orderDiscount = 0;
+                if ($promoQuote !== null && ($promoQuote['applies_to'] ?? '') === 'cheapest_calendar') {
+                    if ((int) $order['id'] === $discountOrderId) $orderDiscount = min($orderAmount, $discountLeft);
+                } elseif ($discountLeft > 0) {
+                    $orderDiscount = min($orderAmount, $discountLeft);
+                }
+                $discountLeft -= $orderDiscount;
+                $allocation->execute([$paymentId, (int) $order['id'], $orderAmount - $orderDiscount]);
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'pending', buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ?")
                     ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $order['id']]);
             }
             $this->pdo->commit();
 
-            $grouped = [];
-            foreach ($items as $item) {
-                $key = $item['product_code'].'|'.$item['description'].'|'.$item['unit_price_cents'];
-                if (!isset($grouped[$key])) $grouped[$key] = ['quantity' => 0, 'unit' => (int) $item['unit_price_cents'], 'name' => (string) $item['description']];
-                $grouped[$key]['quantity'] += (int) $item['quantity'];
-            }
-            $lineItems = [];
-            foreach ($grouped as $line) $lineItems[] = ['quantity' => $line['quantity'], 'price_data' => ['currency' => 'eur', 'unit_amount' => $line['unit'], 'product_data' => ['name' => $line['name']]]];
+            // Promo details remain in SurpriCase. Stripe receives only the final grouped amount.
+            $lineItems = [['quantity' => 1, 'price_data' => ['currency' => 'eur', 'unit_amount' => $netTotal, 'product_data' => ['name' => 'Commandes SurpriCase']]]];
             $metadata = ['surpricase_order_id' => (string) $anchor['id'], 'surpricase_order_reference' => (string) $anchor['order_reference'], 'surpricase_payment_id' => (string) $paymentId, 'surpricase_order_count' => (string) count($orders)];
             try {
                 $session = $this->client()->checkout->sessions->create([
                     'mode' => 'payment', 'locale' => 'fr', 'customer_email' => (string) $anchor['buyer_email'],
                     'client_reference_id' => (string) $anchor['order_reference'], 'line_items' => $lineItems,
-                    'billing_address_collection' => 'auto',
                     'success_url' => rtrim($baseUrl, '/').'/commandes/'.(int) $anchor['id'].'/retour?session_id={CHECKOUT_SESSION_ID}',
                     'cancel_url' => rtrim($baseUrl, '/').'/commandes/'.(int) $anchor['id'].'/retour?annule=1',
                     'payment_intent_data' => ['metadata' => $metadata], 'metadata' => $metadata,
@@ -288,6 +295,7 @@ final class StripePaymentService
             } catch (\Throwable $exception) {
                 $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'checkout_creation_failed', failure_message = ? WHERE id = ?")
                     ->execute([mb_substr($exception->getMessage(), 0, 500), $paymentId]);
+                $this->promoCodes->finishPayment($paymentId, false);
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'failed' WHERE id IN ($marks) AND payment_status <> 'paid'")->execute($orderIds);
                 throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration et réessayez.', 0, $exception);
             }

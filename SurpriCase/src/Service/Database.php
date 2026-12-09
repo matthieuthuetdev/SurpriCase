@@ -398,6 +398,7 @@ final class Database
                 discount_percent TINYINT UNSIGNED NOT NULL,
                 applies_to ENUM('cheapest_calendar','order_total') NOT NULL,
                 single_use TINYINT(1) NOT NULL DEFAULT 0,
+                per_account TINYINT(1) NOT NULL DEFAULT 0,
                 beta_only TINYINT(1) NOT NULL DEFAULT 0,
                 is_active TINYINT(1) NOT NULL DEFAULT 1,
                 created_by_user_id INT UNSIGNED NOT NULL,
@@ -414,10 +415,12 @@ final class Database
                 discount_cents BIGINT UNSIGNED NOT NULL,
                 status ENUM('reserved','redeemed','released') NOT NULL DEFAULT 'reserved',
                 single_use_lock TINYINT UNSIGNED NULL,
+                per_user_lock TINYINT UNSIGNED NULL,
                 reserved_until DATETIME NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 redeemed_at DATETIME NULL,
                 UNIQUE KEY uniq_promo_code_single_use_lock (promo_code_id, single_use_lock),
+                UNIQUE KEY uniq_promo_code_per_user_lock (promo_code_id, user_id, per_user_lock),
                 UNIQUE KEY uniq_promo_redemption_payment (payment_id),
                 INDEX idx_promo_redemptions_order (order_id, status),
                 INDEX idx_promo_redemptions_user (user_id, status),
@@ -536,6 +539,9 @@ final class Database
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
         $this->ensureColumn('payments', 'promo_code_redemption_id', 'BIGINT UNSIGNED NULL');
         $this->ensureColumn('payments', 'discount_cents', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        $this->ensureColumn('promo_codes', 'per_account', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('promo_code_redemptions', 'per_user_lock', 'TINYINT UNSIGNED NULL');
+        $this->ensureIndex('promo_code_redemptions', 'uniq_promo_code_per_user_lock', 'UNIQUE KEY uniq_promo_code_per_user_lock (promo_code_id, user_id, per_user_lock)');
 
         $this->ensureColumn('payment_beta_testers', 'invitation_token_hash', 'CHAR(64) CHARACTER SET ascii NULL');
         $this->ensureColumn('payment_beta_testers', 'status', "ENUM('invited','accepted','declined') NOT NULL DEFAULT 'accepted'");
@@ -625,6 +631,15 @@ final class Database
         $statement->execute([$table, $column]);
         if (!(int) $statement->fetchColumn()) {
             $this->pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+        }
+    }
+
+    private function ensureIndex(string $table, string $index, string $definition): void
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?');
+        $statement->execute([$table, $index]);
+        if (!(int) $statement->fetchColumn()) {
+            $this->pdo->exec("ALTER TABLE `$table` ADD $definition");
         }
     }
 

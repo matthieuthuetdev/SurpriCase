@@ -474,8 +474,8 @@ final class AppController
         $query = $this->pdo->prepare('SELECT description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $query->execute([$orderId]);
         $items = $query->fetchAll();
-        $query = $this->pdo->prepare("SELECT provider, amount_cents, discount_cents, promotion_code FROM payments WHERE order_id = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1");
-        $query->execute([$orderId]);
+        $query = $this->pdo->prepare("SELECT p.provider, COALESCE(a.amount_cents, p.amount_cents) AS amount_cents, GREATEST(0, ? - COALESCE(a.amount_cents, p.amount_cents)) AS discount_cents, p.promotion_code FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id AND a.order_id = ? WHERE (p.order_id = ? OR a.order_id = ?) AND p.status = 'succeeded' ORDER BY p.id DESC LIMIT 1");
+        $query->execute([(int) $order['total_cents'], $orderId, $orderId, $orderId]);
         $payment = $query->fetch() ?: ['provider' => '', 'amount_cents' => (int) $order['total_cents'], 'discount_cents' => 0, 'promotion_code' => ''];
 
         return $this->page($request, 'admin_invoice_prepare', [
@@ -768,6 +768,58 @@ final class AppController
                     }
                 }
             }
+        } elseif ($action === 'thank_and_remove' && $userId > 0) {
+            $testerQuery = $this->pdo->prepare("SELECT u.id, u.first_name, u.email FROM payment_beta_testers bt JOIN users u ON u.id = bt.user_id WHERE bt.user_id = ? AND bt.status = 'accepted' LIMIT 1");
+            $testerQuery->execute([$userId]);
+            $tester = $testerQuery->fetch();
+            if (!$tester) {
+                $flashType = 'warning';
+                $message = 'Ce compte ne figure pas parmi les bêta-testeurs ayant accepté l’invitation.';
+            } else {
+                $realPaid = $this->pdo->prepare("SELECT COUNT(DISTINCT o.id) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider <> 'stripe_test' AND p.status = 'succeeded'");
+                $realPaid->execute([$userId]);
+                if ((int) $realPaid->fetchColumn() > 0) {
+                    $flashType = 'danger';
+                    $message = 'Action refusée : ce compte possède un paiement réel confirmé. Ses commandes n’ont pas été modifiées et il reste dans le programme bêta.';
+                } else {
+                    $this->pdo->beginTransaction();
+                    try {
+                        $calendarQuery = $this->pdo->prepare("SELECT COUNT(DISTINCT c.id) FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND o.payment_status NOT IN ('cancelled','refunded')");
+                        $calendarQuery->execute([$userId]);
+                        $calendarCount = (int) $calendarQuery->fetchColumn();
+                        $orderQuery = $this->pdo->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND status NOT IN ('cancelled','refunded') AND payment_status NOT IN ('cancelled','refunded')");
+                        $orderQuery->execute([$userId]);
+                        $orderCount = (int) $orderQuery->fetchColumn();
+                        $creditQuery = $this->pdo->prepare("SELECT COUNT(*) FROM ai_credit_purchases WHERE user_id = ? AND provider = 'stripe_test' AND status IN ('creating','checkout_open','succeeded')");
+                        $creditQuery->execute([$userId]);
+                        $creditPurchaseCount = (int) $creditQuery->fetchColumn();
+
+                        $this->pdo->prepare("UPDATE payments p JOIN orders o ON o.id = p.order_id SET p.status = 'test_reset', p.failure_code = 'beta_program_reset', p.failure_message = 'Statut de test réinitialisé à la fin du programme bêta' WHERE o.user_id = ? AND o.status NOT IN ('cancelled','refunded') AND p.provider = 'stripe_test' AND p.status IN ('creating','checkout_open','succeeded')")->execute([$userId]);
+                        $this->pdo->prepare("UPDATE ai_credit_purchases SET status = 'test_reset', failure_code = 'beta_program_reset' WHERE user_id = ? AND provider = 'stripe_test' AND status IN ('creating','checkout_open','succeeded')")->execute([$userId]);
+                        $this->pdo->prepare("UPDATE ai_credit_accounts a SET a.balance_cents = GREATEST((SELECT COALESCE(SUM(t.amount_cents), 0) FROM ai_credit_transactions t WHERE t.user_id = a.user_id AND t.event_type <> 'purchase'), 0) WHERE a.user_id = ?")->execute([$userId]);
+                        $resetOrders = $this->pdo->prepare("UPDATE orders SET status = 'awaiting_payment', payment_status = 'not_started' WHERE user_id = ? AND status NOT IN ('cancelled','refunded') AND payment_status NOT IN ('cancelled','refunded')");
+                        $resetOrders->execute([$userId]);
+
+                        $this->pdo->prepare("INSERT INTO promo_codes (code, discount_percent, applies_to, single_use, per_account, beta_only, is_active, created_by_user_id) VALUES ('MERCI25', 20, 'order_total', 0, 1, 0, 1, ?) ON DUPLICATE KEY UPDATE discount_percent = 20, applies_to = 'order_total', single_use = 0, per_account = 1, beta_only = 0, is_active = 1")->execute([(int) $admin['id']]);
+                        $remove = $this->pdo->prepare("DELETE FROM payment_beta_testers WHERE user_id = ? AND status = 'accepted'");
+                        $remove->execute([$userId]);
+                        if ($remove->rowCount() !== 1) throw new \RuntimeException('Le statut bêta du compte a changé pendant le traitement.');
+
+                        $this->mailer->sendPaymentBetaThankYou((string) $tester['email'], (string) $tester['first_name'], $calendarCount, $orderCount, $creditPurchaseCount);
+                        $this->pdo->commit();
+                        $message = sprintf('E-mail de remerciement envoyé à %s. %d commande(s) et %d calendrier(s) réinitialisés, le code MERCI25 (20 %% par compte) activé, et accès au programme bêta retiré.', (string) $tester['email'], $orderCount, $calendarCount);
+                    } catch (MailerException $exception) {
+                        if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                        $flashType = 'warning';
+                        $message = 'Aucune action n’a été appliquée, car le courriel n’a pas pu être envoyé : '.$exception->getMessage();
+                    } catch (\Throwable $exception) {
+                        if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                        $this->errorReporter->report($exception, $request);
+                        $flashType = 'danger';
+                        $message = 'Le remerciement n’a pas abouti. Aucune action n’a été conservée ; consultez les erreurs du serveur.';
+                    }
+                }
+            }
         } elseif ($action === 'report_retry') {
             $this->generatePaymentBetaReport();
             $report = $this->pdo->query('SELECT emailed_at, error_message FROM payment_beta_reports WHERE id = 1')->fetch();
@@ -942,6 +994,7 @@ final class AppController
         $query->execute([(int) $user['id']]);
         $orders = $query->fetchAll();
         if (!$orders) return $this->redirect('/tableau-de-bord', $request);
+        $orderIds = array_map(static fn (array $order): int => (int) $order['id'], $orders);
         $totalCents = array_sum(array_map(static fn(array $order): int => (int) $order['total_cents'], $orders));
         $betaBlocked = $this->stripePayments->mode() === 'test' && !$this->isPaymentBetaTester((int) $user['id']);
         $billing = [
@@ -953,31 +1006,82 @@ final class AppController
             'buyer_region' => (string) ($user['billing_region'] ?? ''), 'buyer_country_code' => (string) ($user['billing_country_code'] ?: 'FR'),
         ];
         $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
+        $session = $request->getSession();
+        $promoSessionKey = 'balance_promo_'.hash('sha256', implode(',', $orderIds));
+        $promoCode = (string) $session->get($promoSessionKey, '');
+        $promoQuote = null;
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
-            if ($betaBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
             foreach ($billing as $field => $default) $billing[$field] = trim((string) $request->request->get($field, $default));
             $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual','company'], true) ? $billing['buyer_type'] : 'individual';
             $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
-            if ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === '' || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === '')) {
-                $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
-            } else {
-                $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
-                    ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $user['id']]);
+            if ($request->request->get('action') === 'apply_promo') {
+                $promoCode = trim((string) $request->request->get('promotion_code', ''));
+                $paymentError = null;
                 try {
-                    $url = $this->stripePayments->checkoutBalance((int) $user['id'], $billing, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'));
-                    return new Response('', 303, ['Location' => $url]);
+                    foreach ($orderIds as $orderId) $this->stripePayments->expireOpenCheckoutSessions($orderId, (int) $user['id']);
+                    $this->promoCodes->releaseOrdersReservation((int) $user['id'], $orderIds);
+                    $session->remove($promoSessionKey);
+                    if ($promoCode !== '') {
+                        $promoQuote = $this->promoCodes->quoteOrders((int) $user['id'], $orderIds, $promoCode);
+                        $promoCode = $promoQuote['code'];
+                        $session->set($promoSessionKey, $promoCode);
+                    }
                 } catch (\Throwable $exception) {
-                    if ($exception->getPrevious()) $this->errorReporter->report($exception->getPrevious(), $request);
-                    else $this->errorReporter->report($exception, $request);
-                    $paymentError = $exception->getMessage();
+                    if ($exception instanceof \InvalidArgumentException) {
+                        $paymentError = $exception->getMessage();
+                        $promoCode = '';
+                    } else {
+                        $this->errorReporter->report($exception, $request);
+                        $paymentError = 'Le code promotionnel n’a pas pu être appliqué. Réessayez dans quelques instants.';
+                        $promoCode = (string) $session->get($promoSessionKey, '');
+                        if ($promoCode !== '') {
+                            try { $promoQuote = $this->promoCodes->quoteOrders((int) $user['id'], $orderIds, $promoCode); }
+                            catch (\Throwable) { $promoCode = ''; $promoQuote = null; }
+                        }
+                    }
+                }
+            } else {
+                if ($betaBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
+                if ($promoCode !== '') {
+                    try {
+                        $promoQuote = $this->promoCodes->quoteOrders((int) $user['id'], $orderIds, $promoCode);
+                    } catch (\InvalidArgumentException $exception) {
+                        $session->remove($promoSessionKey);
+                        $promoCode = '';
+                        $paymentError = $exception->getMessage();
+                    }
+                }
+                if ($paymentError === null && ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === '' || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === ''))) {
+                    $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
+                }
+                if ($paymentError === null) {
+                    $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
+                        ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], (int) $user['id']]);
+                    try {
+                        $url = $this->stripePayments->checkoutBalance((int) $user['id'], $billing, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'), $promoQuote);
+                        return new Response('', 303, ['Location' => $url]);
+                    } catch (\Throwable $exception) {
+                        if ($exception->getPrevious()) $this->errorReporter->report($exception->getPrevious(), $request);
+                        else $this->errorReporter->report($exception, $request);
+                        $paymentError = $exception->getMessage();
+                    }
                 }
             }
+        } elseif ($promoCode !== '') {
+            try {
+                $promoQuote = $this->promoCodes->quoteOrders((int) $user['id'], $orderIds, $promoCode);
+            } catch (\InvalidArgumentException) {
+                $session->remove($promoSessionKey);
+                $promoCode = '';
+            }
         }
+        $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
         return $this->page($request, 'payment_balance', [
             'user' => $user, 'orders' => $orders, 'totalCents' => $totalCents, 'billing' => $billing,
             'paymentError' => $paymentError, 'paymentsConfigured' => $this->stripePayments->configured(),
             'paymentMode' => $this->stripePayments->mode(), 'betaAccessBlocked' => $betaBlocked,
+            'promoCode' => $promoCode, 'promoQuote' => $promoQuote, 'discountedTotalCents' => max(0, $totalCents - $discountCents),
         ]);
     }
 
