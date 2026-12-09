@@ -79,7 +79,7 @@ final class AppController
             $scheduleQuery->execute([$userId]);
             $schedule = $scheduleQuery->fetch() ?: null;
             if ($ticketCount < 5 && $validVisitToken && (!$schedule || !hash_equals((string) $schedule['visit_token'], $visitToken))) {
-                $nextDrop = $now->modify('+'.random_int(1350, 1380).' seconds');
+                $nextDrop = $now->modify('+'.random_int(30, 300).' seconds');
                 $this->pdo->prepare('INSERT INTO lottery_user_schedules (user_id, visit_token, next_drop_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE visit_token = VALUES(visit_token), next_drop_at = VALUES(next_drop_at)')
                     ->execute([$userId, $visitToken, $nextDrop->format('Y-m-d H:i:s')]);
                 $schedule = ['visit_token' => $visitToken, 'next_drop_at' => $nextDrop->format('Y-m-d H:i:s')];

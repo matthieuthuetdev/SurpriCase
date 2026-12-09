@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.15.1',
+    'current' => '1.15.2',
     'releases' => [
+        [
+            'version' => '1.15.2',
+            'date' => '2026-12-09',
+            'summary' => 'La premiere boite arrive aleatoirement dans les cinq minutes suivant l arrivee sur l accueil.',
+        ],
         [
             'version' => '1.15.1',
             'date' => '2026-12-09',
