@@ -3,7 +3,9 @@
   <?php if (!empty($paymentError)): ?><div class="alert alert-danger"><?= $e($paymentError) ?></div><?php endif ?>
   <?php if (!empty($betaAccessBlocked)): ?><div class="alert alert-info">Les paiements de test sont réservés aux bêta-testeurs invités par SurpriCase.</div><?php endif ?>
   <?php if (!empty($_GET['annule'])): ?><div class="alert alert-info">Le paiement a été annulé. La commande reste disponible et vous pouvez réessayer.</div><?php endif ?>
-  <section class="form-card mb-4"><h2 class="h5">Offres sélectionnées</h2><div class="payment-order-summary">
+  <?php if (!empty($otherUnpaidOrderCount) && !empty($paymentsConfigured) && empty($betaAccessBlocked)): ?>
+<div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-3" role="note"><div><strong>Vous avez d’autres commandes en attente ?</strong><div>Regroupez-les pour les régler en une seule fois, en un seul paiement.</div></div><a class="btn btn-outline-love" href="<?= $e($url('/commandes/regler-solde')) ?>">Régler toutes mes commandes</a></div>
+<?php endif ?><section class="form-card mb-4"><h2 class="h5">Offres sélectionnées</h2><div class="payment-order-summary">
     <?php foreach ($summaryItems as $item): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom"><span><?= $e($item['description']) ?> · <?= (int) $item['quantity'] ?> calendrier(s)</span><strong><?= number_format(((int) $item['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div><?php endforeach ?>
     <?php if (!empty($promoQuote)): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom text-success"><span>Code <?= $e($promoQuote['code']) ?> (<?= (int) $promoQuote['discount_percent'] ?> %)</span><strong>&minus;<?= number_format(((int) $promoQuote['discount_cents']) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div><?php endif ?>
     <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total &agrave; payer</strong><strong><?= number_format(((int) ($discountedTotalCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div>

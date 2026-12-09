@@ -58,3 +58,9 @@ Les migrations ajoutent les profils de facturation acheteur et vendeur, les comm
 Avant d’émettre des factures, il faudra renseigner l’identité légale et l’adresse du vendeur, le SIREN/SIRET, le régime et les mentions de TVA, puis configurer la numérotation et les règles de taxe avec un professionnel compétent. La réforme française prévoit la réception électronique pour toutes les entreprises depuis le 1er septembre 2026 et l’émission électronique / e-reporting pour les TPE-PME au plus tard le 1er septembre 2027; le stockage de champs ne remplace pas une plateforme agréée ni la génération d’un format structuré conforme. Voir [le calendrier officiel](https://www.impots.gouv.fr/professionnel/questions/partir-de-quand-suis-je-concerne-par-la-reforme-de-la-facturation) et [les plateformes agréées](https://www.impots.gouv.fr/facturation-electronique-et-plateformes-agreees).
 
 La publication réelle reste liée au choix d’un hébergeur, d’un domaine et aux informations légales du vendeur. Les achats restent gratuits/simulés jusqu’à l’intégration ultérieure du paiement.
+
+## Deployment updates
+
+Run `php update.php` from the repository root (the directory containing `.git` and the `SurpriCase` application directory). The script enables `MAINTENANCE=1` in `SurpriCase/.env.local`, pulls `main`, installs the locked Composer dependencies, runs database migrations, clears the production cache, checks the homepage over HTTPS, and then disables maintenance. You may pass another HTTPS URL and branch: `php update.php https://example.com/ feature-branch`.
+
+The account running the script needs write access to `.env.local`, Git, Composer, PHP with cURL, and database access. If any step fails, the site stays in maintenance; fix the issue and rerun the script. Existing saved calendars, photos, and account data are preserved. Visitors interrupted while submitting a form are told to verify whether it was saved before submitting again.

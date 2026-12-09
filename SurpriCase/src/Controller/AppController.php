@@ -414,10 +414,11 @@ final class AppController
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
         $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.provider = 'stripe_test' AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
+        $paidCalendarUsers = $this->pdo->query("SELECT u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS paid_calendar_count FROM users u JOIN orders o ON o.user_id = u.id AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') JOIN order_items oi ON oi.order_id = o.id JOIN calendars c ON c.order_item_id = oi.id WHERE EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) GROUP BY u.id, u.first_name, u.last_name, u.email HAVING COUNT(DISTINCT c.id) > 0 ORDER BY paid_calendar_count DESC, u.last_name, u.first_name")->fetchAll();
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
 
-        return $this->page($request, 'admin_statistics', compact('user', 'stats', 'planStats', 'aiUsage', 'aiCostEstimateUsdMicros'));
+        return $this->page($request, 'admin_statistics', compact('user', 'stats', 'planStats', 'paidCalendarUsers', 'aiUsage', 'aiCostEstimateUsdMicros'));
     }
 
     #[Route('/administration/paiements', name: 'admin_payments', methods: ['GET'])]
@@ -1098,6 +1099,9 @@ final class AppController
         $statement = $this->pdo->prepare('SELECT product_code, description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $statement->execute([$orderId]);
         $items = $statement->fetchAll();
+        $otherUnpaidOrders = $this->pdo->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND id <> ? AND payment_status <> 'paid' AND payment_status NOT IN ('cancelled','refunded') AND status NOT IN ('cancelled','refunded')");
+        $otherUnpaidOrders->execute([(int) $user['id'], $orderId]);
+        $otherUnpaidOrderCount = (int) $otherUnpaidOrders->fetchColumn();
         $summaryItems = [];
         foreach ($items as $item) {
             $key = (string) $item['product_code'].'|'.(string) $item['description'];
@@ -1207,6 +1211,7 @@ final class AppController
             'paymentsEnabled' => $this->stripePayments->enabled(), 'paymentsConfigured' => $this->stripePayments->configured(),
             'paymentMode' => $paymentMode, 'betaTester' => $betaTester, 'betaAccessBlocked' => $betaAccessBlocked,
             'paymentError' => $paymentError, 'billing' => $billing, 'promoCode' => $promoCode, 'promoQuote' => $promoQuote,
+            'otherUnpaidOrderCount' => $otherUnpaidOrderCount,
             'discountedTotalCents' => max(0, (int) $order['total_cents'] - $discountCents),
         ]);
     }
