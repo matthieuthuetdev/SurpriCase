@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.9.0',
+    'current' => '1.10.0',
     'releases' => [
+        [
+            'version' => '1.10.0',
+            'date' => '2026-12-09',
+            'summary' => 'Gestion interne des codes promotionnels : remise sur le calendrier le moins cher ou sur toute la commande, usage unique et restriction aux beta-testeurs.',
+        ],
         [
             'version' => '1.9.0',
             'date' => '2026-12-08',

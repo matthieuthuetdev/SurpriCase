@@ -179,6 +179,15 @@ final class Mailer
             $textRows[] = '- '.$description.' × '.$quantity.' : '.$lineTotal.' €';
         }
 
+        $discountCents = (int) ($order['discount_cents'] ?? 0);
+        $promotionCode = trim((string) ($order['promotion_code'] ?? ''));
+        if ($discountCents > 0) {
+            $discount = number_format($discountCents / 100, 2, ',', ' ');
+            $label = $promotionCode !== '' ? 'Code promotionnel '.$promotionCode : 'Réduction promotionnelle';
+            $rows .= '<tr><td style="padding:8px 0;border-bottom:1px solid #eee">'.$escape($label).'</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right">−'.$discount.'&nbsp;€</td></tr>';
+            $textRows[] = '- '.$label.' : −'.$discount.' €';
+        }
+
         if ($succeeded) {
             $message = $testMode
                 ? 'Le paiement de test a été confirmé par Stripe. Aucun argent réel ne sera prélevé. En mode de paiement réel, votre facture sera envoyée par e-mail dans les 24 à 48 heures suivant la confirmation.'

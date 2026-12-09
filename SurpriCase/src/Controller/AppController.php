@@ -9,6 +9,7 @@ use App\Service\AiCreditService;
 use App\Service\Mailer;
 use App\Service\MailerException;
 use App\Service\OpenAiService;
+use App\Service\PromoCodeService;
 use App\Service\ScheduledInvitationService;
 use App\Service\StripePaymentService;
 use PDO;
@@ -31,7 +32,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private ErrorReporter $errorReporter, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -431,6 +432,34 @@ final class AppController
         return $this->page($request, 'admin_payments', ['user' => $user, 'payments' => $payments]);
     }
 
+    #[Route('/administration/codes-promo', name: 'admin_promo_codes', methods: ['GET', 'POST'])]
+    public function adminPromoCodes(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+
+        $notice = null;
+        $error = null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            try {
+                if ($request->request->get('action') === 'toggle') {
+                    $this->promoCodes->adminToggle((int) $request->request->get('promo_id'));
+                    $notice = 'Le statut du code promotionnel a été mis à jour.';
+                } else {
+                    $this->promoCodes->adminCreate($request->request->all(), (int) $user['id']);
+                    $notice = 'Le code promotionnel a été créé.';
+                }
+            } catch (\InvalidArgumentException $exception) {
+                $error = $exception->getMessage();
+            }
+        }
+
+        $codes = $this->promoCodes->adminList();
+        return $this->page($request, 'admin_promo_codes', compact('user', 'codes', 'notice', 'error'));
+    }
+
     #[Route('/administration/paiements/{orderId}/facture', name: 'admin_invoice_prepare', requirements: ['orderId' => '\\d+'], methods: ['GET'])]
     public function adminInvoicePrepare(int $orderId, Request $request): Response
     {
@@ -445,11 +474,14 @@ final class AppController
         $query = $this->pdo->prepare('SELECT description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $query->execute([$orderId]);
         $items = $query->fetchAll();
-        $query = $this->pdo->prepare("SELECT provider FROM payments WHERE order_id = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1");
+        $query = $this->pdo->prepare("SELECT provider, amount_cents, discount_cents, promotion_code FROM payments WHERE order_id = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1");
         $query->execute([$orderId]);
-        $provider = (string) $query->fetchColumn();
+        $payment = $query->fetch() ?: ['provider' => '', 'amount_cents' => (int) $order['total_cents'], 'discount_cents' => 0, 'promotion_code' => ''];
 
-        return $this->page($request, 'admin_invoice_prepare', ['user' => $user, 'order' => $order, 'items' => $items, 'isTestPayment' => $provider === 'stripe_test']);
+        return $this->page($request, 'admin_invoice_prepare', [
+            'user' => $user, 'order' => $order, 'items' => $items, 'isTestPayment' => $payment['provider'] === 'stripe_test',
+            'amountDueCents' => (int) $payment['amount_cents'], 'discountCents' => (int) $payment['discount_cents'], 'promotionCode' => (string) $payment['promotion_code'],
+        ]);
     }
 
     #[Route('/administration/outils', name: 'admin_tools', methods: ['GET'])]
@@ -953,107 +985,125 @@ final class AppController
     public function orderPayment(int $orderId, Request $request): Response
     {
         $user = $this->requireUser($request);
-        if ($user instanceof Response) {
-            return $user;
-        }
+        if ($user instanceof Response) return $user;
 
-        $statement = $this->pdo->prepare("SELECT * FROM orders WHERE id = ? AND user_id = ? AND payment_status <> 'paid' AND status NOT IN ('cancelled', 'refunded')");
-        $statement->execute([$orderId, $user['id']]);
+        $statement = $this->pdo->prepare("SELECT * FROM orders WHERE id = ? AND user_id = ? AND payment_status <> 'paid' AND status NOT IN ('cancelled','refunded')");
+        $statement->execute([$orderId, (int) $user['id']]);
         $order = $statement->fetch();
-        if (!$order) {
-            return new Response('Commande introuvable.', 404);
-        }
+        if (!$order) return new Response('Commande introuvable.', 404);
         $statement = $this->pdo->prepare('SELECT product_code, description, quantity, unit_price_cents, total_cents FROM order_items WHERE order_id = ? ORDER BY id');
         $statement->execute([$orderId]);
         $items = $statement->fetchAll();
         $summaryItems = [];
         foreach ($items as $item) {
             $key = (string) $item['product_code'].'|'.(string) $item['description'];
-            if (!isset($summaryItems[$key])) {
-                $summaryItems[$key] = ['description' => $item['description'], 'quantity' => 0, 'total_cents' => 0];
-            }
+            $summaryItems[$key] ??= ['description' => $item['description'], 'quantity' => 0, 'total_cents' => 0];
             $summaryItems[$key]['quantity'] += (int) $item['quantity'];
             $summaryItems[$key]['total_cents'] += (int) $item['total_cents'];
         }
-        $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
         $paymentMode = $this->stripePayments->mode();
         $betaTester = $this->isPaymentBetaTester((int) $user['id']);
         $betaAccessBlocked = $paymentMode === 'test' && !$betaTester;
+        $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
         $billing = [
-            'buyer_type' => in_array(($order['buyer_type'] ?? ''), ['business', 'company'], true) ? 'company' : 'individual',
-            'buyer_company_name' => (string) ($order['buyer_company_name'] ?? ''),
-            'buyer_siren' => (string) ($order['buyer_siren'] ?? ''),
-            'buyer_vat_number' => (string) ($order['buyer_vat_number'] ?? ''),
-            'buyer_phone' => (string) ($order['buyer_phone'] ?? ''),
-            'buyer_address_line1' => (string) ($order['buyer_address_line1'] ?? ''),
-            'buyer_address_line2' => (string) ($order['buyer_address_line2'] ?? ''),
-            'buyer_postal_code' => (string) ($order['buyer_postal_code'] ?? ''),
-            'buyer_city' => (string) ($order['buyer_city'] ?? ''),
-            'buyer_region' => (string) ($order['buyer_region'] ?? ''),
-            'buyer_country_code' => (string) ($order['buyer_country_code'] ?: 'FR'),
+            'buyer_type' => in_array(($order['buyer_type'] ?? ''), ['business','company'], true) ? 'company' : 'individual',
+            'buyer_company_name' => (string) ($order['buyer_company_name'] ?? ''), 'buyer_siren' => (string) ($order['buyer_siren'] ?? ''),
+            'buyer_vat_number' => (string) ($order['buyer_vat_number'] ?? ''), 'buyer_phone' => (string) ($order['buyer_phone'] ?? ''),
+            'buyer_address_line1' => (string) ($order['buyer_address_line1'] ?? ''), 'buyer_address_line2' => (string) ($order['buyer_address_line2'] ?? ''),
+            'buyer_postal_code' => (string) ($order['buyer_postal_code'] ?? ''), 'buyer_city' => (string) ($order['buyer_city'] ?? ''),
+            'buyer_region' => (string) ($order['buyer_region'] ?? ''), 'buyer_country_code' => (string) ($order['buyer_country_code'] ?: 'FR'),
         ];
+        $session = $request->getSession();
+        $promoSessionKey = 'order_promo_'.$orderId;
+        $promoCode = (string) $session->get($promoSessionKey, '');
+        $promoQuote = null;
 
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
-            if ($betaAccessBlocked) {
-                return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
-            }
-            foreach ($billing as $field => $default) {
-                $billing[$field] = trim((string) $request->request->get($field, $default));
-            }
-            $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual', 'company'], true) ? $billing['buyer_type'] : 'individual';
+            foreach ($billing as $field => $default) $billing[$field] = trim((string) $request->request->get($field, $default));
+            $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual','company'], true) ? $billing['buyer_type'] : 'individual';
             $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
-            if ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === ''
-                || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code'])
-                || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === '')) {
-                return $this->page($request, 'payment_unavailable', [
-                    'user' => $user, 'order' => $order, 'items' => $items, 'summaryItems' => array_values($summaryItems),
-                    'paymentsEnabled' => $this->stripePayments->enabled(), 'paymentsConfigured' => $this->stripePayments->configured(),
-                    'paymentMode' => $paymentMode, 'betaTester' => $betaTester, 'betaAccessBlocked' => $betaAccessBlocked,
-                    'paymentError' => 'Complétez les informations de facturation obligatoires avant de poursuivre.', 'billing' => $billing,
-                ]);
-            }
-            $this->pdo->beginTransaction();
-            try {
-                $this->pdo->prepare('UPDATE users SET billing_type = ?, billing_company_name = ?, billing_siren = ?, billing_vat_number = ?, billing_phone = ?, billing_address_line1 = ?, billing_address_line2 = ?, billing_postal_code = ?, billing_city = ?, billing_region = ?, billing_country_code = ? WHERE id = ?')
-                    ->execute([$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $user['id']]);
-                $this->pdo->prepare('UPDATE orders SET buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?')
-                    ->execute([$billing['buyer_type'], $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code'], $orderId, $user['id']]);
-                $this->pdo->commit();
-            } catch (\Throwable $exception) {
-                if ($this->pdo->inTransaction()) $this->pdo->rollBack();
-                throw $exception;
-            }
-            $order = array_merge($order, $billing);
-            try {
-                $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
-                $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl);
-                return new Response('', 303, ['Location' => $checkoutUrl]);
-            } catch (\RuntimeException $exception) {
-                if ($exception->getPrevious() !== null) {
-                    $this->errorReporter->report($exception->getPrevious(), $request);
+            if ($request->request->get('action') === 'apply_promo') {
+                $promoCode = trim((string) $request->request->get('promotion_code', ''));
+                $paymentError = null;
+                try {
+                    // Close any older Checkout session before releasing its one-use code reservation.
+                    $this->stripePayments->expireOpenCheckoutSessions($orderId, (int) $user['id']);
+                    $this->promoCodes->releaseOrderReservation((int) $user['id'], $orderId);
+                    $session->remove($promoSessionKey);
+                    if ($promoCode !== '') {
+                        $promoQuote = $this->promoCodes->quote((int) $user['id'], $orderId, $promoCode);
+                        $promoCode = $promoQuote['code'];
+                        $session->set($promoSessionKey, $promoCode);
+                        $paymentError = null;
+                    }
+                } catch (\Throwable $exception) {
+                    if ($exception instanceof \InvalidArgumentException) {
+                        $paymentError = $exception->getMessage();
+                        $promoCode = '';
+                    } else {
+                        $this->errorReporter->report($exception, $request);
+                        $paymentError = 'Le code promotionnel n’a pas pu être modifié. Réessayez dans quelques instants.';
+                        $promoCode = (string) $session->get($promoSessionKey, '');
+                        if ($promoCode !== '') {
+                            try { $promoQuote = $this->promoCodes->quote((int) $user['id'], $orderId, $promoCode); }
+                            catch (\Throwable) { $promoCode = ''; $promoQuote = null; }
+                        }
+                    }
                 }
-                $request->getSession()->getFlashBag()->add('payment_error', $exception->getMessage());
-                return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
-            } catch (\Throwable $exception) {
-                $this->errorReporter->report($exception, $request);
-                $request->getSession()->getFlashBag()->add('payment_error', 'Le paiement n’a pas pu être préparé. Réessayez dans quelques instants.');
-                return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
+            } else {
+                if ($betaAccessBlocked) return new Response('Le paiement de test est réservé aux bêta-testeurs SurpriCase.', 403);
+                if ($promoCode !== '') {
+                    try {
+                        $promoQuote = $this->promoCodes->quote((int) $user['id'], $orderId, $promoCode);
+                    } catch (\InvalidArgumentException $exception) {
+                        $session->remove($promoSessionKey);
+                        $promoCode = '';
+                        $paymentError = $exception->getMessage();
+                    }
+                }
+                if ($paymentError === null && ($billing['buyer_address_line1'] === '' || $billing['buyer_postal_code'] === '' || $billing['buyer_city'] === ''
+                    || !preg_match('/^[A-Z]{2}$/', $billing['buyer_country_code']) || ($billing['buyer_type'] === 'company' && $billing['buyer_company_name'] === ''))) {
+                    $paymentError = 'Complétez les informations de facturation obligatoires avant de poursuivre.';
+                }
+                if ($paymentError === null) {
+                    $this->pdo->beginTransaction();
+                    try {
+                        $values = [$billing['buyer_type'] === 'company' ? 'business' : 'individual', $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'], $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'], $billing['buyer_city'], $billing['buyer_region'] ?: null, $billing['buyer_country_code']];
+                        $this->pdo->prepare('UPDATE users SET billing_type=?,billing_company_name=?,billing_siren=?,billing_vat_number=?,billing_phone=?,billing_address_line1=?,billing_address_line2=?,billing_postal_code=?,billing_city=?,billing_region=?,billing_country_code=? WHERE id=?')->execute([...$values, (int) $user['id']]);
+                        $this->pdo->prepare('UPDATE orders SET buyer_type=?,buyer_company_name=?,buyer_siren=?,buyer_vat_number=?,buyer_phone=?,buyer_address_line1=?,buyer_address_line2=?,buyer_postal_code=?,buyer_city=?,buyer_region=?,buyer_country_code=? WHERE id=? AND user_id=?')->execute([$billing['buyer_type'], ...array_slice($values, 1), $orderId, (int) $user['id']]);
+                        $this->pdo->commit();
+                    } catch (\Throwable $exception) {
+                        if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                        throw $exception;
+                    }
+                    try {
+                        $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                        $checkoutUrl = $this->stripePayments->checkout($orderId, (int) $user['id'], $items, $baseUrl, $promoQuote);
+                        return new Response('', 303, ['Location' => $checkoutUrl]);
+                    } catch (\Throwable $exception) {
+                        $this->errorReporter->report($exception->getPrevious() ?? $exception, $request);
+                        $session->getFlashBag()->add('payment_error', $exception instanceof \RuntimeException ? $exception->getMessage() : 'Le paiement n’a pas pu être préparé. Réessayez dans quelques instants.');
+                        return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
+                    }
+                }
+            }
+        } elseif ($promoCode !== '') {
+            try {
+                $promoQuote = $this->promoCodes->quote((int) $user['id'], $orderId, $promoCode);
+            } catch (\InvalidArgumentException) {
+                $session->remove($promoSessionKey);
+                $promoCode = '';
             }
         }
 
+        $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
         return $this->page($request, 'payment_unavailable', [
-            'user' => $user,
-            'order' => $order,
-            'items' => $items,
-            'summaryItems' => array_values($summaryItems),
-            'paymentsEnabled' => $this->stripePayments->enabled(),
-            'paymentsConfigured' => $this->stripePayments->configured(),
-            'paymentMode' => $paymentMode,
-            'betaTester' => $betaTester,
-            'betaAccessBlocked' => $betaAccessBlocked,
-            'paymentError' => $paymentError,
-            'billing' => $billing,
+            'user' => $user, 'order' => $order, 'items' => $items, 'summaryItems' => array_values($summaryItems),
+            'paymentsEnabled' => $this->stripePayments->enabled(), 'paymentsConfigured' => $this->stripePayments->configured(),
+            'paymentMode' => $paymentMode, 'betaTester' => $betaTester, 'betaAccessBlocked' => $betaAccessBlocked,
+            'paymentError' => $paymentError, 'billing' => $billing, 'promoCode' => $promoCode, 'promoQuote' => $promoQuote,
+            'discountedTotalCents' => max(0, (int) $order['total_cents'] - $discountCents),
         ]);
     }
 

@@ -353,6 +353,10 @@ final class Database
                 idempotency_key CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
                 status VARCHAR(32) NOT NULL DEFAULT 'created',
                 amount_cents BIGINT UNSIGNED NOT NULL,
+                promotion_code VARCHAR(100) NULL,
+                promo_code_id INT UNSIGNED NULL,
+                promo_code_redemption_id BIGINT UNSIGNED NULL,
+                discount_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
                 currency CHAR(3) NOT NULL DEFAULT 'EUR',
                 payment_method_type VARCHAR(40) NULL,
                 failure_code VARCHAR(100) NULL,
@@ -387,6 +391,40 @@ final class Database
                 UNIQUE KEY uniq_provider_event (provider, provider_event_id),
                 INDEX idx_payment_events_payment (payment_id),
                 CONSTRAINT fk_payment_events_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS promo_codes (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                code VARCHAR(60) NOT NULL UNIQUE,
+                discount_percent TINYINT UNSIGNED NOT NULL,
+                applies_to ENUM('cheapest_calendar','order_total') NOT NULL,
+                single_use TINYINT(1) NOT NULL DEFAULT 0,
+                beta_only TINYINT(1) NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_by_user_id INT UNSIGNED NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_promo_codes_active (is_active),
+                CONSTRAINT fk_promo_code_creator FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS promo_code_redemptions (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                promo_code_id INT UNSIGNED NOT NULL,
+                user_id INT UNSIGNED NOT NULL,
+                order_id BIGINT UNSIGNED NOT NULL,
+                payment_id BIGINT UNSIGNED NULL,
+                discount_cents BIGINT UNSIGNED NOT NULL,
+                status ENUM('reserved','redeemed','released') NOT NULL DEFAULT 'reserved',
+                single_use_lock TINYINT UNSIGNED NULL,
+                reserved_until DATETIME NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                redeemed_at DATETIME NULL,
+                UNIQUE KEY uniq_promo_code_single_use_lock (promo_code_id, single_use_lock),
+                UNIQUE KEY uniq_promo_redemption_payment (payment_id),
+                INDEX idx_promo_redemptions_order (order_id, status),
+                INDEX idx_promo_redemptions_user (user_id, status),
+                CONSTRAINT fk_promo_redemption_code FOREIGN KEY (promo_code_id) REFERENCES promo_codes(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_promo_redemption_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_promo_redemption_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
+                CONSTRAINT fk_promo_redemption_payment FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS payment_notifications (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -493,6 +531,11 @@ final class Database
         foreach ($schema as $statement) {
             $this->pdo->exec($statement);
         }
+
+        $this->ensureColumn('payments', 'promotion_code', 'VARCHAR(100) NULL');
+        $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
+        $this->ensureColumn('payments', 'promo_code_redemption_id', 'BIGINT UNSIGNED NULL');
+        $this->ensureColumn('payments', 'discount_cents', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
 
         $this->ensureColumn('payment_beta_testers', 'invitation_token_hash', 'CHAR(64) CHARACTER SET ascii NULL');
         $this->ensureColumn('payment_beta_testers', 'status', "ENUM('invited','accepted','declined') NOT NULL DEFAULT 'accepted'");

@@ -5,7 +5,8 @@
   <?php if (!empty($_GET['annule'])): ?><div class="alert alert-info">Le paiement a été annulé. La commande reste disponible et vous pouvez réessayer.</div><?php endif ?>
   <section class="form-card mb-4"><h2 class="h5">Offres sélectionnées</h2><div class="payment-order-summary">
     <?php foreach ($summaryItems as $item): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom"><span><?= $e($item['description']) ?> · <?= (int) $item['quantity'] ?> calendrier(s)</span><strong><?= number_format(((int) $item['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div><?php endforeach ?>
-    <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total de la commande</strong><strong><?= number_format(((int) $order['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div>
+    <?php if (!empty($promoQuote)): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom text-success"><span>Code <?= $e($promoQuote['code']) ?> (<?= (int) $promoQuote['discount_percent'] ?> %)</span><strong>&minus;<?= number_format(((int) $promoQuote['discount_cents']) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div><?php endif ?>
+    <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total &agrave; payer</strong><strong><?= number_format(((int) ($discountedTotalCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div>
   </div></section>
   <form class="form-card" method="post" action="<?= $e($url('/commandes/'.(int) $order['id'].'/paiement')) ?>">
     <input type="hidden" name="_token" value="<?= $e($token) ?>">
@@ -29,9 +30,10 @@
       <?php if (($paymentMode ?? 'test') === 'test'): ?><strong>Environnement de test :</strong> aucun argent réel ne sera prélevé et aucune facture commerciale ne sera émise pour un paiement fictif. Lorsque les paiements réels seront ouverts, la facture sera envoyée par e-mail sous 24 à 48 h après confirmation du paiement.
       <?php else: ?>Après confirmation du paiement par Stripe, votre facture vous sera envoyée par e-mail sous 24 à 48 h.<?php endif ?>
     </div>
+    <div class="mt-4 p-3 rounded border bg-light"><label class="form-label" for="promotion-code">Code promotionnel</label><div class="input-group"><input class="form-control" id="promotion-code" name="promotion_code" type="text" maxlength="60" autocomplete="off" value="<?= $e($promoCode ?? '') ?>" placeholder="Saisissez votre code promotionnel"><button class="btn btn-outline-love" type="submit" name="action" value="apply_promo" formnovalidate>Appliquer</button></div><div class="form-text">La r&eacute;duction est calcul&eacute;e par SurpriCase et affich&eacute;e ici avant le paiement.</div><?php if (!empty($promoQuote)): ?><div class="small text-success mt-2">Code appliqu&eacute; : <?= $e($promoQuote['applies_to'] === 'cheapest_calendar' ? 'remise sur le calendrier le moins cher' : 'remise sur toute la commande') ?>.</div><?php endif ?></div>
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4"><a class="btn btn-outline-love" href="<?= $e($url('/tableau-de-bord')) ?>">Revenir à mes calendriers</a>
       <?php if (!empty($betaAccessBlocked)): ?><button class="btn btn-love btn-lg" type="button" disabled>Paiement réservé aux bêta-testeurs</button>
-      <?php elseif (!empty($paymentsConfigured)): ?><button class="btn btn-love btn-lg" type="submit">Valider et payer sur Stripe <?= ($paymentMode ?? 'test') === 'test' ? '(test)' : '' ?></button>
+      <?php elseif (!empty($paymentsConfigured)): ?><button class="btn btn-love btn-lg" type="submit" name="action" value="pay">Valider et payer sur Stripe <?= ($paymentMode ?? 'test') === 'test' ? '(test)' : '' ?></button>
       <?php else: ?><button class="btn btn-love btn-lg" type="button" disabled>Paiement temporairement indisponible</button><?php endif ?>
     </div>
     <?php if (empty($paymentsConfigured) && empty($betaAccessBlocked)): ?><p class="small text-secondary mt-3 mb-0">Le paiement Stripe n’est pas encore configuré. Votre commande reste enregistrée et aucun débit ne sera effectué.</p><?php endif ?>

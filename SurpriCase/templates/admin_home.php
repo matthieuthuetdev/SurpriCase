@@ -3,6 +3,7 @@
 <div class="row g-3">
   <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/statistiques')) ?>"><p class="eyebrow">Activité</p><h2 class="h4">Statistiques</h2><p class="text-secondary mb-0">Commandes, chiffre d’affaires, formules et usage de l’IA.</p></a></div>
   <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/paiements')) ?>"><p class="eyebrow">Commandes</p><h2 class="h4">Paiements et factures</h2><p class="text-secondary mb-0">Consulter les tentatives de paiement et préparer les factures.</p></a></div>
+  <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/codes-promo')) ?>"><p class="eyebrow">Offres</p><h2 class="h4">Codes promotionnels</h2><p class="text-secondary mb-0">Créer des réductions et choisir leurs conditions d’utilisation.</p></a></div>
   <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/newsletter')) ?>"><p class="eyebrow">Communication</p><h2 class="h4">Newsletters</h2><p class="text-secondary mb-0">Rédiger, prévisualiser et envoyer une newsletter.</p></a></div>
   <div class="col-md-6"><a class="form-card d-block h-100 text-decoration-none" href="<?= $e($url('/administration/outils')) ?>"><p class="eyebrow">Gestion</p><h2 class="h4">Outils et programme bêta</h2><p class="text-secondary mb-0">Gérer les bêta-testeurs, les invitations programmées et les mises à jour.</p></a></div>
 </div>

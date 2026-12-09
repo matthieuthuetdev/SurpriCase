@@ -11,7 +11,7 @@ final class StripePaymentService
 {
     private PDO $pdo;
 
-    public function __construct(Database $database, private Mailer $mailer)
+    public function __construct(Database $database, private Mailer $mailer, private PromoCodeService $promoCodes)
     {
         $this->pdo = $database->pdo();
     }
@@ -102,11 +102,13 @@ final class StripePaymentService
     }
 
     /** Creates or reuses an open Checkout Session for an owned order. */
-    public function checkout(int $orderId, int $userId, array $items, string $baseUrl): string
+    public function checkout(int $orderId, int $userId, array $items, string $baseUrl, ?array $promoQuote = null): string
     {
         if (!$this->configured()) {
             throw new \RuntimeException('Le paiement Stripe est désactivé ou sa configuration est incomplète.');
         }
+        $promotionCode = trim((string) ($promoQuote['code'] ?? ''));
+        $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
 
         $this->pdo->beginTransaction();
         try {
@@ -115,6 +117,7 @@ final class StripePaymentService
             $query->execute([$orderId, $userId]);
             $order = $query->fetch();
             if (!$order) throw new \RuntimeException('Cette commande ne peut pas être payée.');
+            if ((int) $order['total_cents'] - $discountCents < 1) throw new \RuntimeException('La remise doit laisser au moins 0,01 € à payer.');
 
             $groupedAttempt = $this->pdo->prepare("SELECT p.id FROM payment_order_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.order_id = ? AND p.order_id <> ? AND p.provider = ? AND p.status IN ('creating','checkout_open') LIMIT 1");
             $groupedAttempt->execute([$orderId, $orderId, $provider]);
@@ -123,6 +126,18 @@ final class StripePaymentService
             $query = $this->pdo->prepare("SELECT * FROM payments WHERE order_id = ? AND provider = ? AND status IN ('creating', 'checkout_open') ORDER BY id DESC LIMIT 1 FOR UPDATE");
             $query->execute([$orderId, $provider]);
             $existing = $query->fetch();
+            if ($existing && ((string) ($existing['promotion_code'] ?? '') !== $promotionCode || (int) $existing['amount_cents'] !== max(0, (int) $order['total_cents'] - $discountCents))) {
+                if ($existing['status'] === 'creating') {
+                    $this->pdo->prepare("UPDATE payments SET status = 'expired', failure_code = 'promotion_changed' WHERE id = ?")->execute([(int) $existing['id']]);
+                    $existing = false;
+                } elseif (!empty($existing['provider_checkout_id'])) {
+                    $openSession = $this->client()->checkout->sessions->retrieve((string) $existing['provider_checkout_id']);
+                    if ($openSession->status === 'complete') throw new \RuntimeException('Stripe traite déjà cette commande. La confirmation va apparaître dans votre compte sous peu.');
+                    if ($openSession->status === 'open') $this->client()->checkout->sessions->expire((string) $existing['provider_checkout_id']);
+                    $this->pdo->prepare("UPDATE payments SET status = 'expired', failure_code = 'promotion_changed' WHERE id = ?")->execute([(int) $existing['id']]);
+                    $existing = false;
+                }
+            }
             if ($existing && $existing['status'] === 'creating' && strtotime((string) $existing['created_at']) > time() - 300) {
                 throw new \RuntimeException('La préparation du paiement est déjà en cours. Réessayez dans quelques instants.');
             }
@@ -152,9 +167,11 @@ final class StripePaymentService
             $idempotencyKey = hash('sha256', $orderId.':'.bin2hex(random_bytes(24)));
             $this->pdo->beginTransaction();
             try {
+                $netAmountCents = max(0, (int) $order['total_cents'] - $discountCents);
                 $this->pdo->prepare("INSERT INTO payments (order_id, provider, idempotency_key, status, amount_cents, currency) VALUES (?, ?, ?, 'creating', ?, 'EUR')")
-                    ->execute([$orderId, $provider, $idempotencyKey, (int) $order['total_cents']]);
+                    ->execute([$orderId, $provider, $idempotencyKey, $netAmountCents]);
                 $paymentId = (int) $this->pdo->lastInsertId();
+                if ($promoQuote !== null) $this->promoCodes->attachToPayment($promoQuote, $paymentId, $userId, $orderId);
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'pending' WHERE id = ? AND user_id = ?")
                     ->execute([$orderId, $userId]);
                 $this->pdo->commit();
@@ -163,20 +180,19 @@ final class StripePaymentService
                 throw $exception;
             }
 
-            $lineItems = [];
-            foreach ($items as $item) {
-                $lineItems[] = [
-                    'quantity' => (int) $item['quantity'],
-                    'price_data' => [
-                        'currency' => 'eur',
-                        'unit_amount' => (int) $item['unit_price_cents'],
-                        'product_data' => ['name' => (string) $item['description']],
-                    ],
-                ];
-            }
+            $netAmountCents = (int) $order['total_cents'] - $discountCents;
+            // Stripe receives only the final amount. Promo codes and discount details stay in SurpriCase.
+            $lineItems = [[
+                'quantity' => 1,
+                'price_data' => [
+                    'currency' => 'eur',
+                    'unit_amount' => $netAmountCents,
+                    'product_data' => ['name' => 'Commande SurpriCase'],
+                ],
+            ]];
 
             try {
-                $session = $stripe->checkout->sessions->create([
+                $checkoutData = [
                     'mode' => 'payment',
                     'locale' => 'fr',
                     'customer_email' => (string) $order['buyer_email'],
@@ -197,15 +213,17 @@ final class StripePaymentService
                         'surpricase_order_reference' => (string) $order['order_reference'],
                         'surpricase_payment_id' => (string) $paymentId,
                     ],
-                ], ['idempotency_key' => $idempotencyKey]);
+                ];
+                $session = $stripe->checkout->sessions->create($checkoutData, ['idempotency_key' => $idempotencyKey]);
             } catch (\Throwable $exception) {
                 $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'checkout_creation_failed', failure_message = ? WHERE id = ?")
                     ->execute([mb_substr($exception->getMessage(), 0, 500), $paymentId]);
+                $this->promoCodes->finishPayment($paymentId, false);
                 throw new \RuntimeException('Stripe n’a pas pu préparer le paiement. Vérifiez la configuration du compte et réessayez.', 0, $exception);
             }
 
-            $this->pdo->prepare("UPDATE payments SET provider_checkout_id = ?, status = 'checkout_open' WHERE id = ?")
-                ->execute([(string) $session->id, $paymentId]);
+            $this->pdo->prepare("UPDATE payments SET provider_checkout_id = ?, status = 'checkout_open', amount_cents = ? WHERE id = ?")
+                ->execute([(string) $session->id, (int) $session->amount_total, $paymentId]);
             return (string) $session->url;
         } catch (\Throwable $exception) {
             if ($this->pdo->inTransaction()) $this->pdo->rollBack();
@@ -344,7 +362,7 @@ final class StripePaymentService
         if (!$purchase) return null;
         $session = $this->client()->checkout->sessions->retrieve($sessionId);
         $this->assertAiCreditSession($purchase, $session);
-        if ((string) ($session->payment_status ?? '') === 'paid') {
+        if (in_array((string) ($session->payment_status ?? ''), ['paid', 'no_payment_required'], true)) {
             $this->completeAiCreditPurchase($purchase, $session);
             return 'paid';
         }
@@ -512,7 +530,7 @@ final class StripePaymentService
                 $this->pdo->commit();
                 return;
             } elseif (in_array($eventType, ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], true)
-                && (string) ($object->payment_status ?? '') === 'paid') {
+                && in_array((string) ($object->payment_status ?? ''), ['paid', 'no_payment_required'], true)) {
                 $this->markPaymentSucceeded($paymentId, (int) $payment['order_id'], $object);
                 $outcome = 'succeeded';
             } elseif ($eventType === 'checkout.session.async_payment_failed' && $payment['status'] !== 'succeeded') {
@@ -521,6 +539,7 @@ final class StripePaymentService
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'failed' WHERE id = ? AND payment_status <> 'paid'")
                     ->execute([(int) $payment['order_id']]);
                 $this->updateAllocatedOrderStatus($paymentId, 'failed');
+                $this->promoCodes->finishPayment($paymentId, false);
                 $outcome = 'failed';
             } elseif ($eventType === 'checkout.session.expired' && $payment['status'] !== 'succeeded') {
                 $this->pdo->prepare("UPDATE payments SET status = 'expired' WHERE id = ? AND status <> 'succeeded'")
@@ -528,6 +547,7 @@ final class StripePaymentService
                 $this->pdo->prepare("UPDATE orders SET payment_status = 'expired' WHERE id = ? AND payment_status <> 'paid'")
                     ->execute([(int) $payment['order_id']]);
                 $this->updateAllocatedOrderStatus($paymentId, 'expired');
+                $this->promoCodes->finishPayment($paymentId, false);
             }
 
             $this->pdo->prepare("UPDATE payment_events SET processing_status = 'processed', processed_at = CURRENT_TIMESTAMP WHERE id = ?")
@@ -551,6 +571,7 @@ final class StripePaymentService
             ->execute([$paymentIntentId, $paymentId]);
         $this->pdo->prepare("UPDATE orders o JOIN (SELECT order_id FROM payment_order_allocations WHERE payment_id = ? UNION SELECT ?) paid ON paid.order_id = o.id SET o.status = 'paid', o.payment_status = 'paid', o.buyer_phone = COALESCE(?, o.buyer_phone), o.buyer_address_line1 = COALESCE(?, o.buyer_address_line1), o.buyer_address_line2 = COALESCE(?, o.buyer_address_line2), o.buyer_postal_code = COALESCE(?, o.buyer_postal_code), o.buyer_city = COALESCE(?, o.buyer_city), o.buyer_region = COALESCE(?, o.buyer_region), o.buyer_country_code = COALESCE(?, o.buyer_country_code)")
             ->execute([$paymentId, $orderId, $customerDetails->phone ?? null, $billingAddress->line1 ?? null, $billingAddress->line2 ?? null, $billingAddress->postal_code ?? null, $billingAddress->city ?? null, $billingAddress->state ?? null, isset($billingAddress->country) ? strtoupper((string) $billingAddress->country) : null]);
+        $this->promoCodes->finishPayment($paymentId, true);
     }
 
     private function handleAiCreditWebhook(string $provider, string $eventId, string $eventType, object $object, ?object $metadata, bool $intentFailure): void
@@ -649,7 +670,7 @@ final class StripePaymentService
         if ($status === 'sent' || $status === 'sending') return;
         $this->pdo->prepare("UPDATE payment_notifications SET status = 'sending', attempts = attempts + 1, error_message = NULL WHERE payment_id = ? AND outcome = ?")
             ->execute([$paymentId, $outcome]);
-        $query = $this->pdo->prepare('SELECT p.order_id, o.* FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = ?');
+        $query = $this->pdo->prepare('SELECT p.order_id, p.discount_cents, p.promotion_code, o.* FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.id = ?');
         $query->execute([$paymentId]);
         $order = $query->fetch();
         if (!$order) return;
