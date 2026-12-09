@@ -52,12 +52,14 @@
 <script>
 (() => {
   const endpoint = <?= json_encode($url('/maintenance/status'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+  const recipientPrefix = <?= json_encode($url('/cadeau/'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
   let navigating = false;
   async function checkMaintenance() {
     try {
       const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       const status = await response.json();
-      if (status.maintenance && !status.bypassed && !navigating) {
+      const viewingRecipientCalendar = window.location.pathname.startsWith(recipientPrefix);
+      if (status.maintenance && !status.bypassed && !(status.allowRecipients && viewingRecipientCalendar) && !navigating) {
         navigating = true;
         window.location.reload();
         return;

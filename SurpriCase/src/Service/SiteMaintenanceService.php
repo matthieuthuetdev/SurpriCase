@@ -59,4 +59,9 @@ final class SiteMaintenanceService
         $value = $_SERVER['MAINTENANCE'] ?? $_ENV['MAINTENANCE'] ?? getenv('MAINTENANCE');
         return filter_var($value, FILTER_VALIDATE_BOOL);
     }
+
+    public function isRecipientCalendarPath(string $path): bool
+    {
+        return preg_match('~^/cadeau/[a-f0-9]{48}$~', $path) === 1;
+    }
 }

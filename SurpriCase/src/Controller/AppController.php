@@ -456,7 +456,7 @@ final class AppController
                     $end = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i', $endInput, new \DateTimeZone('Europe/Paris'));
                     if ($reason === '' || mb_strlen($reason) > 500) throw new \InvalidArgumentException('Indiquez une raison de 1 à 500 caractères.');
                     if (!$end || $end->format('Y-m-d\\TH:i') !== $endInput || $end->getTimestamp() <= time()) throw new \InvalidArgumentException('Choisissez une heure de fin située dans le futur.');
-                    if (!in_array($access, ['everyone', 'everyone_except_admin'], true)) throw new \InvalidArgumentException('Choisissez qui peut accéder au site pendant la maintenance.');
+                    if (!in_array($access, ['block_recipients', 'allow_recipients'], true)) throw new \InvalidArgumentException('Choisissez si les destinataires peuvent consulter leur calendrier pendant la maintenance.');
                     $this->siteMaintenance->write(['active' => true, 'started_at' => time(), 'ends_at' => $end->getTimestamp(), 'reason' => $reason, 'access' => $access, 'updates' => []]);
                     $notice = 'La maintenance est lancée. Les visiteurs seront informés et redirigés automatiquement à la reprise.';
                 } elseif ($action === 'add_update') {

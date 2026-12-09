@@ -30,13 +30,15 @@ final class MaintenanceSubscriber implements EventSubscriberInterface
         $legacyActive = $this->maintenance->legacyMaintenanceEnabled();
         $active = $scheduledActive || $legacyActive;
         $admin = $active ? $this->maintenance->isAdministrator($request) : false;
-        $bypassed = $active && $admin && !$legacyActive && ($state['access'] ?? 'everyone') === 'everyone_except_admin';
+        $allowRecipients = !$legacyActive && ($state['access'] ?? 'block_recipients') === 'allow_recipients';
+        $recipientPath = $this->maintenance->isRecipientCalendarPath($request->getPathInfo());
+        $bypassed = $active && ($admin || ($allowRecipients && $recipientPath));
 
         if ($request->getPathInfo() === '/maintenance/status') {
             $payload = $scheduledActive && !$legacyActive
-                ? ['maintenance' => true, 'bypassed' => $bypassed, 'endsAt' => (int) $state['ends_at'], 'reason' => (string) $state['reason'], 'updates' => $state['updates']]
-                : ['maintenance' => $active, 'bypassed' => $bypassed];
-            $event->setResponse(new JsonResponse($payload, $active && !$bypassed ? Response::HTTP_SERVICE_UNAVAILABLE : Response::HTTP_OK, [
+                ? ['maintenance' => true, 'bypassed' => $admin, 'allowRecipients' => $allowRecipients, 'endsAt' => (int) $state['ends_at'], 'reason' => (string) $state['reason'], 'updates' => $state['updates']]
+                : ['maintenance' => $active, 'bypassed' => $admin, 'allowRecipients' => false];
+            $event->setResponse(new JsonResponse($payload, $active && !$admin ? Response::HTTP_SERVICE_UNAVAILABLE : Response::HTTP_OK, [
                 'Cache-Control' => 'no-store, private',
                 'Retry-After' => $active ? '3' : '0',
             ]));

@@ -3,6 +3,7 @@ $maintenanceEscape = static fn ($value): string => htmlspecialchars((string) $va
 $endText = $end > 0 ? (new DateTimeImmutable('@'.$end))->setTimezone(new DateTimeZone('Europe/Paris'))->format('d/m/Y à H\hi') : 'prochainement';
 $targetJson = json_encode($target, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
 $pollJson = json_encode($pollUrl, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+$recipientPrefixJson = json_encode(rtrim(str_replace('/maintenance/status', '', $pollUrl), '/').'/cadeau/', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
 ?>
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Maintenance — SurpriCase</title>
@@ -14,7 +15,7 @@ $pollJson = json_encode($pollUrl, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | 
 <p class="foot">Cette page se met à jour automatiquement. Vous serez ramené à la page souhaitée dès que SurpriCase sera de nouveau disponible.</p></main>
 <script>
 (() => {
-  const target = <?= $targetJson ?>, endpoint = <?= $pollJson ?>, countdown = document.getElementById('countdown');
+  const target = <?= $targetJson ?>, endpoint = <?= $pollJson ?>, recipientPrefix = <?= $recipientPrefixJson ?>, countdown = document.getElementById('countdown');
   let endAt = <?= $end ?>;
   function drawCountdown() {
     if (!countdown || !endAt) return;
@@ -28,6 +29,7 @@ $pollJson = json_encode($pollUrl, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | 
       const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       const state = await response.json();
       if (!state.maintenance || state.bypassed) { window.location.replace(target); return; }
+      if (state.allowRecipients && new URL(target, window.location.href).pathname.startsWith(recipientPrefix)) { window.location.replace(target); return; }
       if (state.endsAt && countdown) { endAt = Number(state.endsAt); drawCountdown(); }
       if (Array.isArray(state.updates)) {
         const section = document.getElementById('updates'), list = document.getElementById('update-list');
