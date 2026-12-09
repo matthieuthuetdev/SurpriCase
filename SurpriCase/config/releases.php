@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.15.0',
+    'current' => '1.15.1',
     'releases' => [
+        [
+            'version' => '1.15.1',
+            'date' => '2026-12-09',
+            'summary' => 'Accueil simplifie : les details du jeu apparaissent seulement apres ouverture de la boite.',
+        ],
         [
             'version' => '1.15.0',
             'date' => '2026-12-09',
