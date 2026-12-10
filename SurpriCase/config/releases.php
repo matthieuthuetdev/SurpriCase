@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.21.0',
+    'current' => '1.21.1',
     'releases' => [
+        [
+            'version' => '1.21.1',
+            'date' => '2026-12-11',
+            'summary' => 'Compatibilite ajoutee avec les cles API Stripe restreintes sk et rk en mode test et Live.',
+        ],
         [
             'version' => '1.21.0',
             'date' => '2026-12-10',

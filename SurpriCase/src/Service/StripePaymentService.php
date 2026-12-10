@@ -28,12 +28,19 @@ final class StripePaymentService
         $mode = $this->mode();
         $secret = $this->setting('STRIPE_SECRET_KEY');
         $webhookSecret = $this->setting('STRIPE_WEBHOOK_SECRET');
-        $expectedKeyPrefix = match ($mode) {
-            'test' => 'sk_test_',
-            'live' => 'sk_live_',
-            default => null,
+        $expectedKeyPrefixes = match ($mode) {
+            'test' => ['sk_test_', 'rk_test_'],
+            'live' => ['sk_live_', 'rk_live_'],
+            default => [],
         };
-        if ($expectedKeyPrefix === null || $secret === '' || $webhookSecret === '' || !str_starts_with($secret, $expectedKeyPrefix) || !str_starts_with($webhookSecret, 'whsec_')) return false;
+        $validKeyPrefix = false;
+        foreach ($expectedKeyPrefixes as $prefix) {
+            if (str_starts_with($secret, $prefix)) {
+                $validKeyPrefix = true;
+                break;
+            }
+        }
+        if (!$validKeyPrefix || $webhookSecret === '' || !str_starts_with($webhookSecret, 'whsec_')) return false;
 
         return true;
     }
