@@ -62,6 +62,8 @@ final class AppController
             $ticketQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
             $ticketQuery->execute([$userId]);
             $ticketCount = (int) $ticketQuery->fetchColumn();
+            $chanceByTicketCount = [25, 20, 15, 10, 1, 0];
+            $chancePercent = $chanceByTicketCount[min(5, $ticketCount)];
 
             $pendingQuery = $this->pdo->prepare("SELECT id, scheduled_at, requires_hold FROM lottery_drops WHERE user_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1");
             $pendingQuery->execute([$userId]);
@@ -73,7 +75,7 @@ final class AppController
             if (!$pending && $ticketCount < 5 && $validVisitToken && (!$schedule || !hash_equals((string) $schedule['visit_token'], $visitToken))) {
                 $this->pdo->prepare('INSERT INTO lottery_user_schedules (user_id, visit_token, next_drop_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE visit_token = VALUES(visit_token), next_drop_at = VALUES(next_drop_at)')
                     ->execute([$userId, $visitToken, $now->format('Y-m-d H:i:s')]);
-                if (random_int(1, 10) === 1) {
+                if ($chancePercent > 0 && random_int(1, 100) <= $chancePercent) {
                     $scheduledAt = $now;
                     $existingDrop = $this->pdo->prepare('SELECT 1 FROM lottery_drops WHERE user_id = ? AND scheduled_at = ?');
                     do {
@@ -93,6 +95,7 @@ final class AppController
                 'authenticated' => true,
                 'tickets' => $ticketCount,
                 'maximum' => 5,
+                'chancePercent' => $chancePercent,
                 'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp(), 'requiresHold' => (bool) $pending['requires_hold']] : null,
                 'nextAt' => null,
             ]);

@@ -7,8 +7,10 @@ function showLotteryWin(ticket) {
   const error = modal?.querySelector('[data-lottery-error]');
   const lotteryState = document.querySelector('[data-lottery-event]')?.lotteryState;
   const previewNote = modal?.querySelector('[data-lottery-preview-note]');
+  const chanceCopy = modal?.querySelector('[data-lottery-chance-copy]');
   const confirmButton = modal?.querySelector('[data-lottery-confirm]');
   if (previewNote) previewNote.hidden = !lotteryState?.preview;
+  if (chanceCopy && lotteryState?.chancePercent !== undefined) chanceCopy.textContent = 'À chaque nouvelle page consultée, vous avez ' + lotteryState.chancePercent + ' % de chance de trouver un ticket.';
   if (confirmButton) confirmButton.textContent = lotteryState?.preview ? 'Fermer l’aperçu' : 'Récupérer mon ticket';
   if (error) error.hidden = true;
   const confetti = document.querySelector('[data-lottery-confetti]');
@@ -218,7 +220,13 @@ document.addEventListener('click', async (event) => {
       const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       if (!response.ok) return;
       const state = await response.json();
-      if (previewActive) return;
+      if (previewActive) {
+        root.lotteryState.tickets = state.tickets;
+        root.lotteryState.chancePercent = state.chancePercent;
+        const chanceCopy = document.querySelector('[data-lottery-chance-copy]');
+        if (chanceCopy) chanceCopy.textContent = 'À chaque nouvelle page consultée, vous avez ' + state.chancePercent + ' % de chance de trouver un ticket.';
+        return;
+      }
       root.lotteryState = state;
       if (!state.authenticated || !state.pending) return;
       placeTicket(state.pending);

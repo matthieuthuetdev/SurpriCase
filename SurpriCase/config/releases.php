@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.19.0',
+    'current' => '1.20.0',
     'releases' => [
+        [
+            'version' => '1.20.0',
+            'date' => '2026-12-10',
+            'summary' => 'Probabilite de gagner un ticket ajustee selon le nombre deja obtenus : 25 %, 20 %, 15 %, 10 % puis 1 %.',
+        ],
         [
             'version' => '1.19.0',
             'date' => '2026-12-10',
