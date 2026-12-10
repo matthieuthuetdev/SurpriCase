@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.16.0',
+    'current' => '1.17.0',
     'releases' => [
+        [
+            'version' => '1.17.0',
+            'date' => '2026-12-10',
+            'summary' => 'Chaque page consultee donne 10 % de chance de voir apparaitre un ticket, place au hasard dans le contenu.',
+        ],
         [
             'version' => '1.16.0',
             'date' => '2026-12-10',

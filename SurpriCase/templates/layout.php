@@ -37,7 +37,14 @@
   </div>
 </nav>
 <?php endif ?>
-<main class="container py-5"><?= $body ?></main>
+<main class="container py-5"><?= $body ?>
+<?php if ($loggedIn): ?>
+  <div data-lottery-event data-status-url="<?= $e($url('/loterie/boite')) ?>" data-claim-url="<?= $e($url('/loterie/boite/{id}/recuperer')) ?>" data-token="<?= $e($token) ?>" hidden></div>
+  <span class="lottery-box-stage" data-lottery-stage hidden><button class="lottery-ticket-sticker" type="button" data-lottery-open aria-label="Ticket surprise"><span class="lottery-ticket-icon" aria-hidden="true">&#127915;</span><span>Ticket surprise</span></button><span class="lottery-sticker-hint" data-lottery-sticker-hint hidden></span></span>
+  <div class="lottery-confetti" data-lottery-confetti aria-hidden="true" hidden></div>
+  <div class="modal fade" id="lotteryWinModal" tabindex="-1" aria-labelledby="lotteryWinTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content lottery-win-modal"><div class="modal-header border-0"><button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="Fermer"></button></div><div class="modal-body text-center px-4 pb-4"><div class="lottery-win-icon" aria-hidden="true">&#127915;</div><p class="eyebrow mb-2">Une petite chance en plus</p><h2 class="h3" id="lotteryWinTitle">Bravo, vous avez remport&eacute; un ticket de loterie !</h2><p class="text-secondary mt-3">&Agrave; chaque nouvelle page consult&eacute;e, vous avez une chance sur dix de trouver un ticket. Certains sont bien coll&eacute;s : maintenez votre doigt ou le clic quelques instants pour les d&eacute;coller. Vous pouvez gagner jusqu&#39;&agrave; cinq tickets. Le 25 d&eacute;cembre, une personne tir&eacute;e au sort gagnera une belle surprise !</p><button class="btn btn-love btn-lg mt-2" type="button" data-lottery-confirm>R&eacute;cup&eacute;rer mon ticket</button><p class="small text-danger mt-3 mb-0" data-lottery-error hidden></p></div></div></div></div>
+<?php endif ?>
+</main>
 <?php if (empty($hideSiteChrome)): ?>
 <footer class="border-top py-4 mt-5"><div class="container"><div class="row g-4 align-items-end"><div class="col-lg-4"><p class="eyebrow mb-1">SurpriCase</p><p class="small text-secondary mb-0">Un calendrier à partager, une attention chaque jour.</p></div><div class="col-lg-3"><h2 class="h6">Besoin d’aide&nbsp;?</h2><a href="<?= $e($url('/comment-ca-marche')) ?>">Comment ça marche&nbsp;?</a></div><div class="col-lg-5"><h2 class="h6">Recevoir les nouvelles de SurpriCase</h2>
 <?php if ($loggedIn && $layoutNewsletterSubscribed): ?>
@@ -46,7 +53,7 @@
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><input type="hidden" name="email" value="<?= $e($layoutEmail) ?>"><button class="btn btn-sm btn-love" type="submit">M’inscrire à la newsletter</button></form>
 <?php else: ?>
   <form method="post" action="<?= $e($url('/newsletter')) ?>" class="d-flex flex-wrap gap-2"><input type="hidden" name="_token" value="<?= $e($token) ?>"><label class="visually-hidden" for="footer-newsletter-email">Adresse e-mail</label><input class="form-control form-control-sm" style="max-width:280px" id="footer-newsletter-email" type="email" name="email" placeholder="Votre adresse e-mail" required><button class="btn btn-sm btn-love" type="submit">M’inscrire</button></form>
-<?php endif ?></div></div><div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-4 pt-3 border-top"><div class="d-flex align-items-center gap-2"><button class="btn btn-sm btn-outline-love" type="button" data-lottery-voice data-status-url="<?= $e($url('/loterie/boite')) ?>" aria-pressed="false">Activer la voix</button><span class="small text-secondary" data-lottery-voice-status aria-live="polite"></span></div><a class="small text-secondary text-decoration-none" href="<?= $e($url('/changelog')) ?>">v<?= $e($appVersion) ?> · Journal des modifications</a></div></div></footer>
+<?php endif ?></div></div><div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mt-4 pt-3 border-top"><a class="small text-secondary text-decoration-none" href="<?= $e($url('/changelog')) ?>">v<?= $e($appVersion) ?> · Journal des modifications</a></div></div></footer>
 <?php endif ?>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="<?= $e($url('/scripts/app.js')) ?>?v=<?= $e($appVersion) ?>" defer></script>

@@ -67,38 +67,26 @@ final class AppController
             $pendingQuery->execute([$userId]);
             $pending = $pendingQuery->fetch() ?: null;
 
-            if ($request->query->getBoolean('cancel') && $validVisitToken) {
-                if (!$pending) {
-                    $this->pdo->prepare('DELETE FROM lottery_user_schedules WHERE user_id = ? AND visit_token = ?')->execute([$userId, $visitToken]);
-                }
-                $this->pdo->commit();
-                return $this->json(['authenticated' => true, 'cancelled' => !$pending]);
-            }
-
             $scheduleQuery = $this->pdo->prepare('SELECT visit_token, next_drop_at FROM lottery_user_schedules WHERE user_id = ?');
             $scheduleQuery->execute([$userId]);
             $schedule = $scheduleQuery->fetch() ?: null;
-            if ($ticketCount < 5 && $validVisitToken && (!$schedule || !hash_equals((string) $schedule['visit_token'], $visitToken))) {
-                $nextDrop = $now->modify('+'.random_int(30, 300).' seconds');
+            if (!$pending && $ticketCount < 5 && $validVisitToken && (!$schedule || !hash_equals((string) $schedule['visit_token'], $visitToken))) {
                 $this->pdo->prepare('INSERT INTO lottery_user_schedules (user_id, visit_token, next_drop_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE visit_token = VALUES(visit_token), next_drop_at = VALUES(next_drop_at)')
-                    ->execute([$userId, $visitToken, $nextDrop->format('Y-m-d H:i:s')]);
-                $schedule = ['visit_token' => $visitToken, 'next_drop_at' => $nextDrop->format('Y-m-d H:i:s')];
-            }
-
-            if (!$pending && $ticketCount < 5 && $validVisitToken && $schedule) {
-                $scheduledAt = new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris'));
-                if ($now >= $scheduledAt) {
-                    $this->pdo->prepare("INSERT IGNORE INTO lottery_drops (user_id, scheduled_at, requires_hold) VALUES (?, ?, ?)")
+                    ->execute([$userId, $visitToken, $now->format('Y-m-d H:i:s')]);
+                if (random_int(1, 10) === 1) {
+                    $scheduledAt = $now;
+                    $existingDrop = $this->pdo->prepare('SELECT 1 FROM lottery_drops WHERE user_id = ? AND scheduled_at = ?');
+                    do {
+                        $existingDrop->execute([$userId, $scheduledAt->format('Y-m-d H:i:s')]);
+                        $alreadyExists = (bool) $existingDrop->fetchColumn();
+                        if ($alreadyExists) $scheduledAt = $scheduledAt->modify('+1 second');
+                    } while ($alreadyExists);
+                    $this->pdo->prepare("INSERT INTO lottery_drops (user_id, scheduled_at, requires_hold) VALUES (?, ?, ?)")
                         ->execute([$userId, $scheduledAt->format('Y-m-d H:i:s'), random_int(0, 1)]);
-                    $this->pdo->prepare('UPDATE lottery_user_schedules SET next_drop_at = ? WHERE user_id = ?')
-                        ->execute([$scheduledAt->modify('+1 hour')->format('Y-m-d H:i:s'), $userId]);
                     $pendingQuery->execute([$userId]);
                     $pending = $pendingQuery->fetch() ?: null;
                 }
             }
-
-            $scheduleQuery->execute([$userId]);
-            $schedule = $scheduleQuery->fetch() ?: null;
             $this->pdo->commit();
 
             return $this->json([
@@ -106,7 +94,7 @@ final class AppController
                 'tickets' => $ticketCount,
                 'maximum' => 5,
                 'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp(), 'requiresHold' => (bool) $pending['requires_hold']] : null,
-                'nextAt' => (!$pending && $ticketCount < 5 && $schedule) ? (new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp() : null,
+                'nextAt' => null,
             ]);
         } catch (\Throwable $exception) {
             if ($this->pdo->inTransaction()) $this->pdo->rollBack();

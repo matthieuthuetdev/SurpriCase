@@ -87,8 +87,7 @@ document.addEventListener('click', async (event) => {
       state.pending = null;
       const modal = document.getElementById('lotteryWinModal');
       if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).hide();
-      root.querySelector('[data-lottery-stage]')?.setAttribute('hidden', '');
-      root.querySelector('[data-lottery-progress-text]').textContent = 'Vous avez ' + result.tickets + ' ticket' + (result.tickets > 1 ? 's' : '') + ' sur 5.' + (result.tickets === 5 ? ' Maximum de tickets atteint !' : ' Un prochain ticket pourra apparaitre au prochain passage horaire.');
+      document.querySelector('[data-lottery-stage]')?.setAttribute('hidden', '');
     } catch (exception) {
       if (error) { error.textContent = exception.message; error.hidden = false; }
     } finally {
@@ -145,105 +144,53 @@ document.addEventListener('click', async (event) => {
 
 (() => {
   const root = document.querySelector('[data-lottery-event]');
-  const voiceButton = document.querySelector('[data-lottery-voice]');
-  const voiceStatus = document.querySelector('[data-lottery-voice-status]');
-  if (!voiceButton && !root) return;
+  const stage = document.querySelector('[data-lottery-stage]');
+  if (!root || !stage) return;
 
-  const stage = root?.querySelector('[data-lottery-stage]');
-  const loginHint = root?.querySelector('[data-lottery-login]');
-  const progressText = root?.querySelector('[data-lottery-progress-text]');
-  const voiceKey = 'surpricase_lottery_voice';
-  const announcedKey = 'surpricase_lottery_announced';
-  let voiceEnabled = false;
-  let visibleDropId = null;
-  try { voiceEnabled = window.localStorage.getItem(voiceKey) === '1'; } catch (error) {}
-  function updateVoiceButton() {
-    if (!voiceButton) return;
-    voiceButton.setAttribute('aria-pressed', voiceEnabled ? 'true' : 'false');
-    voiceButton.textContent = voiceEnabled ? 'Desactiver la voix' : 'Activer la voix';
-    if (voiceStatus) voiceStatus.textContent = voiceEnabled ? 'Annonce vocale active.' : '';
-  }
-  updateVoiceButton();
-  voiceButton?.addEventListener('click', () => {
-    voiceEnabled = !voiceEnabled;
-    try { window.localStorage.setItem(voiceKey, voiceEnabled ? '1' : '0'); } catch (error) {}
-    updateVoiceButton();
-    if (voiceEnabled && !('speechSynthesis' in window)) {
-      if (voiceStatus) voiceStatus.textContent = 'La synthese vocale est indisponible dans ce navigateur.';
-    }
-  });
-
-  if (!root) return;
-  const endpoint = root.dataset.statusUrl;
-  const visitToken = Array.from({length: 16}, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+  const bytes = new Uint8Array(16);
+  if (window.crypto?.getRandomValues) window.crypto.getRandomValues(bytes);
+  else bytes.forEach((_, index) => { bytes[index] = Math.floor(Math.random() * 256); });
+  const visitToken = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   root.dataset.lotteryVisit = visitToken;
-  const requestEndpoint = endpoint + '?visit=' + encodeURIComponent(visitToken);
-  window.addEventListener('pagehide', () => {
-    fetch(requestEndpoint + '&cancel=1', {method: 'GET', cache: 'no-store', keepalive: true, headers: {'Accept': 'application/json'}}).catch(() => {});
-  });
-
-  function announceIfImminent(state) {
-    if (!voiceEnabled || !state.authenticated || state.tickets >= 5 || !state.nextAt || !('speechSynthesis' in window)) return;
-    const secondsLeft = state.nextAt - Math.floor(Date.now() / 1000);
-    if (secondsLeft <= 0 || secondsLeft > 30) return;
-    let lastAnnounced = '';
-    try { lastAnnounced = window.localStorage.getItem(announcedKey) || ''; } catch (error) {}
-    if (lastAnnounced === String(state.nextAt)) return;
-    try { window.localStorage.setItem(announcedKey, String(state.nextAt)); } catch (error) {}
-    const message = new SpeechSynthesisUtterance('Votre ticket surprise arrive bientôt !');
-    message.lang = 'fr-FR';
-    message.rate = 1;
-    window.speechSynthesis.speak(message);
-  }
+  root.lotteryState = null;
 
   document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
-    const ticket = root?.querySelector('[data-lottery-open]');
+    const ticket = document.querySelector('[data-lottery-open]');
     ticket?.classList.remove('is-peeling', 'is-pressing');
     if (ticket) delete ticket.dataset.opening;
   });
 
-  async function refreshLottery() {
+  async function checkForTicket() {
     try {
-      const response = await fetch(requestEndpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      const endpoint = root.dataset.statusUrl + '?visit=' + encodeURIComponent(visitToken);
+      const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       if (!response.ok) return;
       const state = await response.json();
-      announceIfImminent(state);
-      if (!root) return;
-
       root.lotteryState = state;
-      root.hidden = false;
-      if (!state.authenticated) {
-        loginHint.hidden = false;
-        stage.hidden = true;
-        progressText.textContent = '';
-        return;
+      if (!state.authenticated || !state.pending) return;
+
+      const candidates = [...document.querySelectorAll('main p, main h1, main h2, main h3, main li, main .card-title')]
+        .filter((element) => element.getClientRects().length && !element.querySelector('a, button, input, select, textarea, label'));
+      const destination = candidates.length
+        ? candidates[Math.floor(Math.random() * candidates.length)]
+        : document.querySelector('main');
+      if (destination) destination.append(stage);
+
+      stage.classList.toggle('is-sticky', Boolean(state.pending.requiresHold));
+      const ticket = stage.querySelector('[data-lottery-open]');
+      const hint = stage.querySelector('[data-lottery-sticker-hint]');
+      if (ticket) {
+        ticket.dataset.requiresHold = state.pending.requiresHold ? '1' : '0';
+        ticket.classList.remove('is-peeling', 'is-pressing');
+        delete ticket.dataset.opening;
+        delete ticket.dataset.holdComplete;
       }
-      loginHint.hidden = true;
-      progressText.textContent = 'Vos tickets : ' + state.tickets + ' / 5.' + (state.tickets >= 5 ? ' Maximum atteint.' : '');
-      if (state.pending) {
-        stage.hidden = false;
-        if (visibleDropId !== state.pending.id) {
-          visibleDropId = state.pending.id;
-          const ticket = stage.querySelector('[data-lottery-open]');
-          const hint = stage.querySelector('[data-lottery-sticker-hint]');
-          stage.classList.toggle('is-sticky', Boolean(state.pending.requiresHold));
-          if (ticket) {
-            ticket.dataset.requiresHold = state.pending.requiresHold ? '1' : '0';
-            ticket.classList.remove('is-peeling', 'is-pressing');
-            delete ticket.dataset.opening;
-            delete ticket.dataset.holdComplete;
-          }
-          if (hint) { hint.hidden = true; hint.textContent = ''; }
-        }
-      } else {
-        stage.hidden = true;
-        visibleDropId = null;
-      }
+      if (hint) { hint.hidden = true; hint.textContent = ''; }
+      stage.hidden = false;
     } catch (error) {}
   }
 
-  refreshLottery();
-  window.setInterval(refreshLottery, 8000);
+  checkForTicket();
 })();
 
 function updateCart(form) {

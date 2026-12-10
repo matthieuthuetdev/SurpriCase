@@ -1,5 +1,3 @@
-.lottery-event{position:relative;padding:1.1rem 1.35rem;border:1px solid #ead3d6;border-radius:1rem;background:linear-gradient(125deg,#fff9f5,#fff 58%,#fff5e8);box-shadow:0 .6rem 2rem #4c20200d}
-.lottery-event-copy{max-width:850px}.lottery-event h2{color:#59232c}.lottery-login-hint{margin:.8rem 0 0;color:#6d5860}
 .lottery-box-stage{display:inline-flex;position:relative;align-items:center;vertical-align:middle;margin-inline:.25rem;overflow:visible}
 [data-lottery-stage][hidden]{display:none!important}
 .lottery-ticket-sticker{position:relative;display:inline-flex;align-items:center;gap:.32rem;padding:.24rem .55rem;border:1px dashed #fff0c7;border-radius:.42rem;background:linear-gradient(135deg,#a92f45,#7d2036);color:#fff8e9;font-family:inherit;font-size:.78rem;font-weight:700;line-height:1.2;box-shadow:0 2px 6px #55202b33;transform:rotate(-3deg);cursor:pointer;touch-action:none;user-select:none;transition:transform .18s,filter .18s,box-shadow .18s}
@@ -15,5 +13,5 @@
 @keyframes lottery-hint-in{from{opacity:0;transform:translateX(-.2rem)}to{opacity:1;transform:translateX(0)}}
 @keyframes lottery-ticket-pop{from{transform:scale(.3) rotate(-25deg);opacity:0}to{transform:scale(1) rotate(0);opacity:1}}
 @keyframes lottery-confetti-fall{to{transform:translateY(105vh) rotate(720deg);opacity:0}}
-@media(max-width:600px){.lottery-event{padding:1rem}.lottery-ticket-sticker{font-size:.74rem}.lottery-sticker-hint{display:block;margin:.4rem 0 0}}
+@media(max-width:600px){.lottery-ticket-sticker{font-size:.74rem}.lottery-sticker-hint{display:block;margin:.4rem 0 0}}
 @media(prefers-reduced-motion:reduce){.lottery-ticket-sticker,.lottery-win-icon,.lottery-confetti span{animation-duration:.01ms!important;transition-duration:.01ms!important}}

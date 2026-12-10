@@ -1,14 +1,5 @@
 <?php if (!empty($newsletterNotice)): ?><div class="alert alert-success" role="status"><?= $e($newsletterNotice) ?></div><?php endif ?>
 <?php if (!empty($newsletterError)): ?><div class="alert alert-danger" role="alert"><?= $e($newsletterError) ?></div><?php endif ?>
-<section class="lottery-event my-4" data-lottery-event data-status-url="<?= $e($url('/loterie/boite')) ?>" data-claim-url="<?= $e($url('/loterie/boite/{id}/recuperer')) ?>" data-token="<?= $e($token) ?>" aria-live="polite" hidden>
-  <div class="lottery-event-copy">
-    <h2 class="h4 mb-2">Une bo&icirc;te surprise va bient&ocirc;t appara&icirc;tre !</h2>
-    <p class="small text-secondary mt-2 mb-0" data-lottery-progress><span data-lottery-progress-text></span> <span class="lottery-box-stage" data-lottery-stage hidden><button class="lottery-ticket-sticker" type="button" data-lottery-open aria-label="Ticket surprise"><span class="lottery-ticket-icon" aria-hidden="true">&#127915;</span><span>Ticket surprise</span></button><span class="lottery-sticker-hint" data-lottery-sticker-hint hidden></span></span></p>
-  </div>
-  <p class="lottery-login-hint" data-lottery-login hidden>Connectez-vous pour participer et conserver vos tickets jusqu&#39;au tirage. <a class="link-love" href="<?= $e($url('/connexion')) ?>">Se connecter</a> | <a class="link-love" href="<?= $e($url('/inscription')) ?>">Cr&eacute;er un compte</a></p>
-</section>
-<div class="lottery-confetti" data-lottery-confetti aria-hidden="true" hidden></div>
-<div class="modal fade" id="lotteryWinModal" tabindex="-1" aria-labelledby="lotteryWinTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content lottery-win-modal"><div class="modal-header border-0"><button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="Fermer"></button></div><div class="modal-body text-center px-4 pb-4"><div class="lottery-win-icon" aria-hidden="true">&#127915;</div><p class="eyebrow mb-2">Une petite chance en plus</p><h2 class="h3" id="lotteryWinTitle">Bravo, vous avez remport&eacute; un ticket de loterie !</h2><p class="text-secondary mt-3">La premi&egrave;re surprise appara&icirc;t au hasard dans les cinq minutes apr&egrave;s votre arriv&eacute;e sur l&#39;accueil. Restez sur cette page pour ne pas manquer votre ticket. Certains sont bien coll&eacute;s : maintenez votre doigt ou le clic quelques instants pour les d&eacute;coller. Les suivants peuvent appara&icirc;tre chaque heure, jusqu&#39;&agrave; cinq tickets. Le 25 d&eacute;cembre, une personne tir&eacute;e au sort gagnera une belle surprise !</p><button class="btn btn-love btn-lg mt-2" type="button" data-lottery-confirm>R&eacute;cup&eacute;rer mon ticket</button><p class="small text-danger mt-3 mb-0" data-lottery-error hidden></p></div></div></div></div>
 <?php $introDays = range(1, 25); shuffle($introDays); ?>
 <section class="hero-card p-4 p-md-5">
   <div class="row align-items-center g-4">
