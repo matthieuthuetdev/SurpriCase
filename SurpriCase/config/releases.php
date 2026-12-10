@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.17.0',
+    'current' => '1.18.0',
     'releases' => [
+        [
+            'version' => '1.18.0',
+            'date' => '2026-12-10',
+            'summary' => 'Raccourci administrateur A pour afficher un ticket de démonstration sans ajouter de ticket réel au compte.',
+        ],
         [
             'version' => '1.17.0',
             'date' => '2026-12-10',

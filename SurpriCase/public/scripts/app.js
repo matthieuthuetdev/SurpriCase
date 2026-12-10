@@ -5,6 +5,11 @@ function showLotteryWin(ticket) {
   ticket.classList.add('is-peeling');
   const modal = document.getElementById('lotteryWinModal');
   const error = modal?.querySelector('[data-lottery-error]');
+  const lotteryState = document.querySelector('[data-lottery-event]')?.lotteryState;
+  const previewNote = modal?.querySelector('[data-lottery-preview-note]');
+  const confirmButton = modal?.querySelector('[data-lottery-confirm]');
+  if (previewNote) previewNote.hidden = !lotteryState?.preview;
+  if (confirmButton) confirmButton.textContent = lotteryState?.preview ? 'Fermer l’aperçu' : 'Récupérer mon ticket';
   if (error) error.hidden = true;
   const confetti = document.querySelector('[data-lottery-confetti]');
   window.setTimeout(() => {
@@ -74,6 +79,14 @@ document.addEventListener('click', async (event) => {
     const state = root?.lotteryState;
     const error = document.querySelector('[data-lottery-error]');
     if (!root || !state?.pending) return;
+    if (state.preview) {
+      state.pending = null;
+      state.preview = false;
+      document.querySelector('[data-lottery-stage]')?.setAttribute('hidden', '');
+      const modal = document.getElementById('lotteryWinModal');
+      if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).hide();
+      return;
+    }
     lotteryConfirm.disabled = true;
     try {
       const response = await fetch(root.dataset.claimUrl.replace('{id}', encodeURIComponent(state.pending.id)), {
@@ -153,11 +166,50 @@ document.addEventListener('click', async (event) => {
   const visitToken = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   root.dataset.lotteryVisit = visitToken;
   root.lotteryState = null;
+  let previewActive = false;
+
+  function placeTicket(pending) {
+    const candidates = [...document.querySelectorAll('main p, main h1, main h2, main h3, main li, main .card-title')]
+      .filter((element) => element.getClientRects().length && !element.querySelector('a, button, input, select, textarea, label'));
+    const destination = candidates.length
+      ? candidates[Math.floor(Math.random() * candidates.length)]
+      : document.querySelector('main');
+    if (destination) destination.append(stage);
+
+    stage.classList.toggle('is-sticky', Boolean(pending.requiresHold));
+    const ticket = stage.querySelector('[data-lottery-open]');
+    const hint = stage.querySelector('[data-lottery-sticker-hint]');
+    if (ticket) {
+      ticket.dataset.requiresHold = pending.requiresHold ? '1' : '0';
+      ticket.classList.remove('is-peeling', 'is-pressing');
+      delete ticket.dataset.opening;
+      delete ticket.dataset.holdComplete;
+    }
+    if (hint) { hint.hidden = true; hint.textContent = ''; }
+    stage.hidden = false;
+  }
 
   document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
     const ticket = document.querySelector('[data-lottery-open]');
     ticket?.classList.remove('is-peeling', 'is-pressing');
     if (ticket) delete ticket.dataset.opening;
+    const previewNote = document.querySelector('[data-lottery-preview-note]');
+    const confirmButton = document.querySelector('[data-lottery-confirm]');
+    if (previewNote) previewNote.hidden = true;
+    if (confirmButton) confirmButton.textContent = 'Récupérer mon ticket';
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (root.dataset.lotteryPreview !== '1' || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'a' || document.getElementById('lotteryWinModal')?.classList.contains('show')) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+    if (root.lotteryState?.pending && !root.lotteryState.preview) return;
+    event.preventDefault();
+    root.lotteryState = root.lotteryState || {authenticated: true, tickets: 0};
+    root.lotteryState.pending = {id: 'preview', requiresHold: Math.random() < 0.5};
+    root.lotteryState.preview = true;
+    previewActive = true;
+    placeTicket(root.lotteryState.pending);
   });
 
   async function checkForTicket() {
@@ -166,27 +218,10 @@ document.addEventListener('click', async (event) => {
       const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
       if (!response.ok) return;
       const state = await response.json();
+      if (previewActive) return;
       root.lotteryState = state;
       if (!state.authenticated || !state.pending) return;
-
-      const candidates = [...document.querySelectorAll('main p, main h1, main h2, main h3, main li, main .card-title')]
-        .filter((element) => element.getClientRects().length && !element.querySelector('a, button, input, select, textarea, label'));
-      const destination = candidates.length
-        ? candidates[Math.floor(Math.random() * candidates.length)]
-        : document.querySelector('main');
-      if (destination) destination.append(stage);
-
-      stage.classList.toggle('is-sticky', Boolean(state.pending.requiresHold));
-      const ticket = stage.querySelector('[data-lottery-open]');
-      const hint = stage.querySelector('[data-lottery-sticker-hint]');
-      if (ticket) {
-        ticket.dataset.requiresHold = state.pending.requiresHold ? '1' : '0';
-        ticket.classList.remove('is-peeling', 'is-pressing');
-        delete ticket.dataset.opening;
-        delete ticket.dataset.holdComplete;
-      }
-      if (hint) { hint.hidden = true; hint.textContent = ''; }
-      stage.hidden = false;
+      placeTicket(state.pending);
     } catch (error) {}
   }
 
