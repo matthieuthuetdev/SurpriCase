@@ -25,12 +25,15 @@ final class StripePaymentService
     {
         if (!$this->enabled()) return false;
 
-        $mode = $this->setting('PAYMENT_MODE') ?: 'test';
+        $mode = $this->mode();
         $secret = $this->setting('STRIPE_SECRET_KEY');
         $webhookSecret = $this->setting('STRIPE_WEBHOOK_SECRET');
-        // This release intentionally supports test keys only. Live charges stay blocked
-        // until tax and invoice settings have been reviewed and the live flow is enabled.
-        if ($mode !== 'test' || $secret === '' || $webhookSecret === '' || !str_starts_with($secret, 'sk_test_')) return false;
+        $expectedKeyPrefix = match ($mode) {
+            'test' => 'sk_test_',
+            'live' => 'sk_live_',
+            default => null,
+        };
+        if ($expectedKeyPrefix === null || $secret === '' || $webhookSecret === '' || !str_starts_with($secret, $expectedKeyPrefix) || !str_starts_with($webhookSecret, 'whsec_')) return false;
 
         return true;
     }
@@ -360,11 +363,11 @@ final class StripePaymentService
         }
     }
 
-    /** Creates a test-only Stripe Checkout for AI credits (20% commission added to the credit value). */
+    /** Creates a Stripe Checkout for AI credits (20% commission added to the credit value). */
     public function checkoutAiCredits(int $userId, int $creditCents, string $baseUrl): string
     {
-        if (!$this->configured() || $this->mode() !== 'test') {
-            throw new \RuntimeException('La recharge de crédits est disponible uniquement pendant la bêta de paiement.');
+        if (!$this->configured()) {
+            throw new \RuntimeException('Le paiement Stripe n’est pas configuré.');
         }
         if (!in_array($creditCents, [500, 1000, 2000], true)) {
             throw new \InvalidArgumentException('Montant de recharge invalide.');

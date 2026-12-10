@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.20.0',
+    'current' => '1.21.0',
     'releases' => [
+        [
+            'version' => '1.21.0',
+            'date' => '2026-12-10',
+            'summary' => 'Prise en charge du mode Stripe Live, paiement accessible hors bêta et recharges IA Pro en paiement réel.',
+        ],
         [
             'version' => '1.20.0',
             'date' => '2026-12-10',

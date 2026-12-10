@@ -72,7 +72,9 @@ final class PromoCodeService
 
             $redemptionId = null;
             $singleUse = (int) $promo['single_use'] === 1;
-            $perAccount = (int) $promo['per_account'] === 1;
+            // A discount limited to one calendar must only be claimable once
+            // per account, even for promo codes created before this rule.
+            $perAccount = $promo['applies_to'] === 'cheapest_calendar' || (int) $promo['per_account'] === 1;
             $existing = false;
             if ($singleUse) {
                 $claim = $this->pdo->prepare('SELECT id, user_id, order_id, status FROM promo_code_redemptions WHERE promo_code_id = ? AND single_use_lock = 1 LIMIT 1 FOR UPDATE');
@@ -187,9 +189,12 @@ final class PromoCodeService
         if ($percent === false || $percent < 1 || $percent > 100) throw new \InvalidArgumentException('Le pourcentage doit être compris entre 1 et 100. Une remise totale valide la commande sans passer par Stripe.');
         if (!in_array($scope, ['cheapest_calendar', 'order_total'], true)) throw new \InvalidArgumentException('Choisissez une portée de remise valide.');
 
+        // Calendar-scoped codes are always limited to one redemption per account.
+        $perAccount = $scope === 'cheapest_calendar' || !empty($data['per_account']);
+
         try {
             $this->pdo->prepare('INSERT INTO promo_codes (code, discount_percent, applies_to, single_use, per_account, beta_only, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$code, $percent, $scope, !empty($data['single_use']) ? 1 : 0, !empty($data['per_account']) ? 1 : 0, !empty($data['beta_only']) ? 1 : 0, $adminId]);
+                ->execute([$code, $percent, $scope, !empty($data['single_use']) ? 1 : 0, $perAccount ? 1 : 0, !empty($data['beta_only']) ? 1 : 0, $adminId]);
         } catch (\PDOException $exception) {
             if ((string) $exception->getCode() === '23000') throw new \InvalidArgumentException('Ce code promotionnel existe déjà.');
             throw $exception;
@@ -205,6 +210,6 @@ final class PromoCodeService
 
     public function adminList(): array
     {
-        return $this->pdo->query("SELECT pc.*, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'redeemed') AS redemption_count, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'reserved' AND r.reserved_until > CURRENT_TIMESTAMP) AS reservation_count FROM promo_codes pc ORDER BY pc.created_at DESC, pc.id DESC")->fetchAll();
+        return $this->pdo->query("SELECT pc.*, GREATEST(pc.per_account, pc.applies_to = 'cheapest_calendar') AS effective_per_account, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'redeemed') AS redemption_count, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'reserved' AND r.reserved_until > CURRENT_TIMESTAMP) AS reservation_count FROM promo_codes pc ORDER BY pc.created_at DESC, pc.id DESC")->fetchAll();
     }
 }

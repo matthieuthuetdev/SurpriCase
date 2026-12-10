@@ -424,7 +424,7 @@ final class AppController
             if (!in_array($creditCents, [500, 1000, 2000], true)) {
                 $paymentError = 'Choisissez une recharge proposée.';
             } elseif (!$this->stripePayments->configured()) {
-                $paymentError = 'Le paiement de test Stripe n’est pas configuré pour le moment.';
+                $paymentError = 'Le paiement Stripe n’est pas configuré pour le moment.';
             } else {
                 try {
                     $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
@@ -442,6 +442,7 @@ final class AppController
             'balance' => $balance,
             'paymentError' => $paymentError,
             'paymentsConfigured' => $this->stripePayments->configured(),
+            'paymentMode' => $this->stripePayments->mode(),
             'packages' => [500 => ['credit' => 500, 'fee' => 100, 'total' => 600], 1000 => ['credit' => 1000, 'fee' => 200, 'total' => 1200], 2000 => ['credit' => 2000, 'fee' => 400, 'total' => 2400]],
         ]);
     }
@@ -451,7 +452,7 @@ final class AppController
     {
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
-        if (!$this->canBuyAiCredits((int) $user['id'])) return new Response('Accès réservé aux bêta-testeurs Pro.', 403);
+        if (!$this->canBuyAiCredits((int) $user['id'])) return new Response('La recharge de crédits IA est disponible avec un calendrier Pro. En mode test, elle est réservée aux bêta-testeurs acceptés.', 403);
 
         $status = 'pending';
         $error = null;
@@ -470,7 +471,7 @@ final class AppController
             }
         }
         $balance = $this->aiCredits->balance((int) $user['id']);
-        return $this->page($request, 'ai_credit_return', ['user' => $user, 'status' => $status, 'balance' => $balance, 'error' => $error]);
+        return $this->page($request, 'ai_credit_return', ['user' => $user, 'status' => $status, 'balance' => $balance, 'error' => $error, 'paymentMode' => $this->stripePayments->mode()]);
     }
 
     #[Route('/mon-compte/newsletter', name: 'account_newsletter', methods: ['POST'])]
@@ -2783,7 +2784,8 @@ final class AppController
 
     private function canBuyAiCredits(int $userId): bool
     {
-        return $this->stripePayments->mode() === 'test' && $this->isPaymentBetaTester($userId) && $this->hasProCalendar($userId);
+        $mode = $this->stripePayments->mode();
+        return $this->hasProCalendar($userId) && ($mode === 'live' || ($mode === 'test' && $this->isPaymentBetaTester($userId)));
     }
 
     private function validateBetaAnswers(Request $request): array|Response

@@ -18,5 +18,5 @@
     <p class="small text-secondary mt-3 mb-0">Exemple : 3 personnes en formule Standard coûtent 14,97 €. Vous pouvez les réunir sur un calendrier partagé, ou créer 3 calendriers séparés.</p>
   </section>
   <section class="cart-summary mt-4"><div><p class="eyebrow mb-1">Votre sélection</p><p class="mb-0"><span data-cart-count>0</span> destinataire(s) · Total <strong data-cart-total>0,00 €</strong></p></div><button class="btn btn-love btn-lg" type="submit" data-cart-submit disabled>Continuer et renseigner les destinataires</button></section>
-  <p class="small text-secondary mt-3">Le paiement en ligne n’est pas encore disponible. Les calendriers seront créés immédiatement pour que vous puissiez les préparer.</p>
+  <p class="small text-secondary mt-3">Les calendriers seront créés immédiatement pour que vous puissiez les préparer. Vous pourrez ensuite régler vos commandes en ligne par carte bancaire via Stripe.</p>
 </form>
