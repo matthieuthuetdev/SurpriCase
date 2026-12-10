@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.18.0',
+    'current' => '1.19.0',
     'releases' => [
+        [
+            'version' => '1.19.0',
+            'date' => '2026-12-10',
+            'summary' => 'Le ticket gagnant apparait immediatement apres le tirage et porte le nom « ticket de loterie ».',
+        ],
         [
             'version' => '1.18.0',
             'date' => '2026-12-10',
@@ -30,7 +35,7 @@ return [
         [
             'version' => '1.15.2',
             'date' => '2026-12-09',
-            'summary' => 'La premiere boite arrive aleatoirement dans les cinq minutes suivant l arrivee sur l accueil.',
+            'summary' => 'Ancienne attente avant la premiere boite, remplacee en v1.17.0 par un tirage effectue a chaque page consultee.',
         ],
         [
             'version' => '1.15.1',
