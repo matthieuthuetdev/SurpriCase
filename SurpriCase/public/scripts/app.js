@@ -1,29 +1,70 @@
+function showLotteryWin(ticket) {
+  if (!ticket || ticket.dataset.opening === '1') return;
+  ticket.dataset.opening = '1';
+  ticket.classList.remove('is-pressing');
+  ticket.classList.add('is-peeling');
+  const modal = document.getElementById('lotteryWinModal');
+  const error = modal?.querySelector('[data-lottery-error]');
+  if (error) error.hidden = true;
+  const confetti = document.querySelector('[data-lottery-confetti]');
+  window.setTimeout(() => {
+    if (confetti) {
+      confetti.replaceChildren(...Array.from({length: 42}, (_, index) => {
+        const piece = document.createElement('span');
+        piece.style.setProperty('--confetti-x', Math.random() * 100 + 'vw');
+        piece.style.setProperty('--confetti-rotate', Math.random() * 360 + 'deg');
+        piece.style.setProperty('--confetti-color', ['#a92f45','#d59a2a','#e8cfa1','#49786a','#e2774e'][index % 5]);
+        piece.style.animationDelay = Math.random() * .45 + 's';
+        confetti.append(piece);
+        return piece;
+      }));
+      confetti.removeAttribute('hidden');
+    }
+    if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    window.setTimeout(() => confetti?.setAttribute('hidden', ''), 2400);
+  }, 420);
+}
+
+let lotteryHoldTimer = null;
+let lotteryHoldTicket = null;
+document.addEventListener('pointerdown', (event) => {
+  const ticket = event.target.closest('[data-lottery-open][data-requires-hold="1"]');
+  if (!ticket || (event.pointerType === 'mouse' && event.button !== 0)) return;
+  lotteryHoldTicket = ticket;
+  ticket.classList.add('is-pressing');
+  lotteryHoldTimer = window.setTimeout(() => {
+    if (lotteryHoldTicket !== ticket) return;
+    ticket.dataset.holdComplete = '1';
+    showLotteryWin(ticket);
+    lotteryHoldTicket = null;
+    lotteryHoldTimer = null;
+  }, 900);
+});
+function cancelLotteryHold() {
+  if (lotteryHoldTimer) window.clearTimeout(lotteryHoldTimer);
+  lotteryHoldTimer = null;
+  lotteryHoldTicket?.classList.remove('is-pressing');
+  lotteryHoldTicket = null;
+}
+document.addEventListener('pointerup', cancelLotteryHold);
+document.addEventListener('pointercancel', cancelLotteryHold);
+
 document.addEventListener('click', async (event) => {
   const lotteryOpen = event.target.closest('[data-lottery-open]');
   if (lotteryOpen) {
-    const root = lotteryOpen.closest('[data-lottery-event]');
-    const modal = document.getElementById('lotteryWinModal');
-    const error = modal?.querySelector('[data-lottery-error]');
-    if (error) error.hidden = true;
-    lotteryOpen.classList.add('is-opening');
-    window.setTimeout(() => {
-      lotteryOpen.closest('[data-lottery-stage]')?.classList.add('is-opened');
-      const confetti = document.querySelector('[data-lottery-confetti]');
-      if (confetti) {
-        confetti.replaceChildren(...Array.from({length: 42}, (_, index) => {
-          const piece = document.createElement('span');
-          piece.style.setProperty('--confetti-x', Math.random() * 100 + 'vw');
-          piece.style.setProperty('--confetti-rotate', Math.random() * 360 + 'deg');
-          piece.style.setProperty('--confetti-color', ['#a92f45','#d59a2a','#e8cfa1','#49786a','#e2774e'][index % 5]);
-          piece.style.animationDelay = Math.random() * .45 + 's';
-          confetti.append(piece);
-          return piece;
-        }));
-        confetti.removeAttribute('hidden');
+    if (lotteryOpen.dataset.holdComplete === '1') {
+      delete lotteryOpen.dataset.holdComplete;
+      return;
+    }
+    if (lotteryOpen.dataset.requiresHold === '1' && event.detail !== 0) {
+      const hint = lotteryOpen.parentElement?.querySelector('[data-lottery-sticker-hint]');
+      if (hint) {
+        hint.textContent = 'Le ticket est bien collé ! Maintenez-le appuyé pour le décoller.';
+        hint.hidden = false;
       }
-      if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).show();
-      window.setTimeout(() => confetti?.setAttribute('hidden', ''), 2400);
-    }, 650);
+      return;
+    }
+    showLotteryWin(lotteryOpen);
     return;
   }
 
@@ -47,7 +88,7 @@ document.addEventListener('click', async (event) => {
       const modal = document.getElementById('lotteryWinModal');
       if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).hide();
       root.querySelector('[data-lottery-stage]')?.setAttribute('hidden', '');
-      root.querySelector('[data-lottery-progress]').textContent = 'Vous avez ' + result.tickets + ' ticket' + (result.tickets > 1 ? 's' : '') + ' sur 5.' + (result.tickets === 5 ? ' Maximum de tickets atteint !' : ' Une prochaine boite pourra apparaitre au prochain passage horaire.');
+      root.querySelector('[data-lottery-progress-text]').textContent = 'Vous avez ' + result.tickets + ' ticket' + (result.tickets > 1 ? 's' : '') + ' sur 5.' + (result.tickets === 5 ? ' Maximum de tickets atteint !' : ' Un prochain ticket pourra apparaitre au prochain passage horaire.');
     } catch (exception) {
       if (error) { error.textContent = exception.message; error.hidden = false; }
     } finally {
@@ -109,9 +150,8 @@ document.addEventListener('click', async (event) => {
   if (!voiceButton && !root) return;
 
   const stage = root?.querySelector('[data-lottery-stage]');
-  const progress = root?.querySelector('[data-lottery-progress]');
   const loginHint = root?.querySelector('[data-lottery-login]');
-  const boxCount = root?.querySelector('[data-lottery-box-count]');
+  const progressText = root?.querySelector('[data-lottery-progress-text]');
   const voiceKey = 'surpricase_lottery_voice';
   const announcedKey = 'surpricase_lottery_announced';
   let voiceEnabled = false;
@@ -150,15 +190,16 @@ document.addEventListener('click', async (event) => {
     try { lastAnnounced = window.localStorage.getItem(announcedKey) || ''; } catch (error) {}
     if (lastAnnounced === String(state.nextAt)) return;
     try { window.localStorage.setItem(announcedKey, String(state.nextAt)); } catch (error) {}
-    const message = new SpeechSynthesisUtterance('Parachutage imminent !');
+    const message = new SpeechSynthesisUtterance('Votre ticket surprise arrive bientôt !');
     message.lang = 'fr-FR';
     message.rate = 1;
     window.speechSynthesis.speak(message);
   }
 
   document.getElementById('lotteryWinModal')?.addEventListener('hidden.bs.modal', () => {
-    root?.querySelector('[data-lottery-stage]')?.classList.remove('is-opened');
-    root?.querySelector('[data-lottery-open]')?.classList.remove('is-opening');
+    const ticket = root?.querySelector('[data-lottery-open]');
+    ticket?.classList.remove('is-peeling', 'is-pressing');
+    if (ticket) delete ticket.dataset.opening;
   });
 
   async function refreshLottery() {
@@ -174,32 +215,26 @@ document.addEventListener('click', async (event) => {
       if (!state.authenticated) {
         loginHint.hidden = false;
         stage.hidden = true;
-        progress.textContent = 'Connectez-vous pour participer et conserver vos tickets pour le tirage.';
+        progressText.textContent = '';
         return;
       }
       loginHint.hidden = true;
-      progress.textContent = 'Vos tickets : ' + state.tickets + ' / 5.' + (state.tickets >= 5 ? ' Maximum atteint.' : '');
+      progressText.textContent = 'Vos tickets : ' + state.tickets + ' / 5.' + (state.tickets >= 5 ? ' Maximum atteint.' : '');
       if (state.pending) {
         stage.hidden = false;
         if (visibleDropId !== state.pending.id) {
           visibleDropId = state.pending.id;
-          const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - state.pending.scheduledAt);
-          const duration = 45;
-          const remainingSeconds = Math.max(0, duration - elapsed);
-          const progressRatio = Math.min(1, elapsed / duration);
-          stage.classList.remove('is-landed', 'is-falling');
-          stage.style.setProperty('--drop-start', '10vh');
-          stage.style.setProperty('--drop-end', (10 + 78 * progressRatio) + 'vh');
-          stage.style.setProperty('--drop-duration', remainingSeconds + 's');
-          void stage.offsetHeight;
-          if (progressRatio >= 1) stage.classList.add('is-landed');
-          else window.requestAnimationFrame(() => {
-            stage.classList.add('is-falling');
-            window.setTimeout(() => { stage.classList.remove('is-falling'); stage.classList.add('is-landed'); }, remainingSeconds * 1000);
-          });
+          const ticket = stage.querySelector('[data-lottery-open]');
+          const hint = stage.querySelector('[data-lottery-sticker-hint]');
+          stage.classList.toggle('is-sticky', Boolean(state.pending.requiresHold));
+          if (ticket) {
+            ticket.dataset.requiresHold = state.pending.requiresHold ? '1' : '0';
+            ticket.classList.remove('is-peeling', 'is-pressing');
+            delete ticket.dataset.opening;
+            delete ticket.dataset.holdComplete;
+          }
+          if (hint) { hint.hidden = true; hint.textContent = ''; }
         }
-        const remaining = Math.max(1, 5 - Math.floor(Math.min(1, (Date.now() / 1000 - state.pending.scheduledAt) / 45) * 4));
-        boxCount.textContent = remaining + ' ticket' + (remaining > 1 ? 's' : '') + ' in the box';
       } else {
         stage.hidden = true;
         visibleDropId = null;

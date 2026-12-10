@@ -63,7 +63,7 @@ final class AppController
             $ticketQuery->execute([$userId]);
             $ticketCount = (int) $ticketQuery->fetchColumn();
 
-            $pendingQuery = $this->pdo->prepare("SELECT id, scheduled_at FROM lottery_drops WHERE user_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1");
+            $pendingQuery = $this->pdo->prepare("SELECT id, scheduled_at, requires_hold FROM lottery_drops WHERE user_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1");
             $pendingQuery->execute([$userId]);
             $pending = $pendingQuery->fetch() ?: null;
 
@@ -88,8 +88,8 @@ final class AppController
             if (!$pending && $ticketCount < 5 && $validVisitToken && $schedule) {
                 $scheduledAt = new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris'));
                 if ($now >= $scheduledAt) {
-                    $this->pdo->prepare("INSERT IGNORE INTO lottery_drops (user_id, scheduled_at) VALUES (?, ?)")
-                        ->execute([$userId, $scheduledAt->format('Y-m-d H:i:s')]);
+                    $this->pdo->prepare("INSERT IGNORE INTO lottery_drops (user_id, scheduled_at, requires_hold) VALUES (?, ?, ?)")
+                        ->execute([$userId, $scheduledAt->format('Y-m-d H:i:s'), random_int(0, 1)]);
                     $this->pdo->prepare('UPDATE lottery_user_schedules SET next_drop_at = ? WHERE user_id = ?')
                         ->execute([$scheduledAt->modify('+1 hour')->format('Y-m-d H:i:s'), $userId]);
                     $pendingQuery->execute([$userId]);
@@ -105,7 +105,7 @@ final class AppController
                 'authenticated' => true,
                 'tickets' => $ticketCount,
                 'maximum' => 5,
-                'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp()] : null,
+                'pending' => $pending ? ['id' => (int) $pending['id'], 'scheduledAt' => (new \DateTimeImmutable($pending['scheduled_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp(), 'requiresHold' => (bool) $pending['requires_hold']] : null,
                 'nextAt' => (!$pending && $ticketCount < 5 && $schedule) ? (new \DateTimeImmutable($schedule['next_drop_at'], new \DateTimeZone('Europe/Paris')))->getTimestamp() : null,
             ]);
         } catch (\Throwable $exception) {

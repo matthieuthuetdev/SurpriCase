@@ -56,6 +56,7 @@ final class Database
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 user_id INT UNSIGNED NOT NULL,
                 scheduled_at DATETIME NOT NULL,
+                requires_hold TINYINT(1) NOT NULL DEFAULT 0,
                 status ENUM('pending','claimed') NOT NULL DEFAULT 'pending',
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 claimed_at DATETIME NULL,
@@ -593,6 +594,7 @@ final class Database
         $this->pdo->prepare('INSERT IGNORE INTO lottery_settings (id, starts_at) VALUES (1, ?)')->execute([$startAt]);
 
         $this->ensureColumn('payments', 'promotion_code', 'VARCHAR(100) NULL');
+        $this->ensureColumn('lottery_drops', 'requires_hold', 'TINYINT(1) NOT NULL DEFAULT 0');
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
         $this->ensureColumn('payments', 'promo_code_redemption_id', 'BIGINT UNSIGNED NULL');
         $this->ensureColumn('payments', 'discount_cents', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');

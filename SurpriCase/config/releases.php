@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.15.3',
+    'current' => '1.16.0',
     'releases' => [
+        [
+            'version' => '1.16.0',
+            'date' => '2026-12-10',
+            'summary' => 'Le jeu des tickets devient discret : un ticket autocollant apparait dans le texte, et certains doivent etre maintenus pour etre decollés.',
+        ],
         [
             'version' => '1.15.3',
             'date' => '2026-12-09',
