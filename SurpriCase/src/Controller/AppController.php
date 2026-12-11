@@ -8,6 +8,7 @@ use App\Service\ErrorReporter;
 use App\Service\AiCreditService;
 use App\Service\Mailer;
 use App\Service\MailerException;
+use App\Service\PaymentInProgressException;
 use App\Service\OpenAiService;
 use App\Service\PromoCodeService;
 use App\Service\ScheduledInvitationService;
@@ -1313,8 +1314,10 @@ final class AppController
                         $url = $this->stripePayments->checkoutBalance((int) $user['id'], $billing, $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/'), $promoQuote);
                         return new Response('', 303, ['Location' => $url]);
                     } catch (\Throwable $exception) {
-                        if ($exception->getPrevious()) $this->errorReporter->report($exception->getPrevious(), $request);
-                        else $this->errorReporter->report($exception, $request);
+                        if (!($exception instanceof PaymentInProgressException)) {
+                            if ($exception->getPrevious()) $this->errorReporter->report($exception->getPrevious(), $request);
+                            else $this->errorReporter->report($exception, $request);
+                        }
                         $paymentError = $exception->getMessage();
                     }
                 }

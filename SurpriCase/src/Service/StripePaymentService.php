@@ -306,18 +306,83 @@ final class StripePaymentService
             $marks = implode(',', array_fill(0, count($orderIds), '?'));
             $this->pdo->prepare("UPDATE payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id SET p.status = 'failed', p.failure_code = 'checkout_timeout' WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status = 'creating' AND p.created_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE)")
                 ->execute(array_merge($orderIds, $orderIds));
-            $active = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.status IN ('creating','checkout_open')");
-            $active->execute(array_merge($orderIds, $orderIds));
-            if ((int) $active->fetchColumn() > 0) throw new \RuntimeException('Un paiement est déjà en cours pour une de ces commandes. Terminez-le ou attendez son expiration avant de régler le solde.');
             $total = array_sum(array_map(static fn(array $o): int => (int) $o['total_cents'], $orders));
-            if ($total < 1) throw new \RuntimeException('Le solde de ces commandes est nul.');
+            if ($total < 1) throw new \RuntimeException('Le solde des commandes est nul.');
             $currentOrderIds = array_map('intval', $orderIds);
             if ($promoQuote !== null && (($promoQuote['order_ids'] ?? []) !== $currentOrderIds || (int) ($promoQuote['total_cents'] ?? -1) !== $total)) {
-                throw new \RuntimeException('Le montant des commandes a changé. Vérifiez de nouveau le code promotionnel.');
+                throw new \RuntimeException("Le montant des commandes a chang\u{e9}. V\u{e9}rifiez de nouveau le code promotionnel.");
             }
             $discountCents = (int) ($promoQuote['discount_cents'] ?? 0);
-            if ($discountCents < 0 || $discountCents >= $total) throw new \RuntimeException('La remise doit laisser un montant positif à régler.');
+            if ($discountCents < 0 || $discountCents >= $total) throw new \RuntimeException("La remise doit laisser un montant positif \u{e0} r\u{e9}gler.");
             $netTotal = $total - $discountCents;
+
+            // Reuse a still-open Checkout for the same balance when the browser retries its POST.
+            $active = $this->pdo->prepare("SELECT p.* FROM payments p WHERE p.provider = ? AND p.status IN ('creating','checkout_open') AND (p.order_id IN ($marks) OR p.id IN (SELECT payment_id FROM payment_order_allocations WHERE order_id IN ($marks))) ORDER BY p.id DESC FOR UPDATE");
+            $active->execute([$this->provider(), ...$orderIds, ...$orderIds]);
+            foreach ($active->fetchAll() as $activePayment) {
+                if ($activePayment['status'] === 'creating') {
+                    throw new PaymentInProgressException("La pr\u{e9}paration du paiement est en cours. R\u{e9}essayez dans quelques instants.");
+                }
+
+                $checkoutId = (string) ($activePayment['provider_checkout_id'] ?? '');
+                if ($checkoutId === '') {
+                    $this->pdo->prepare("UPDATE payments SET status = 'expired', failure_code = 'missing_checkout_session' WHERE id = ? AND status = 'checkout_open'")->execute([(int) $activePayment['id']]);
+                    continue;
+                }
+                try {
+                    $existingSession = $this->client()->checkout->sessions->retrieve($checkoutId);
+                } catch (\Stripe\Exception\InvalidRequestException) {
+                    $this->pdo->prepare("UPDATE payments SET status = 'failed', failure_code = 'session_not_found' WHERE id = ? AND status = 'checkout_open'")->execute([(int) $activePayment['id']]);
+                    continue;
+                }
+
+                if ($existingSession->status === 'expired') {
+                    $this->pdo->prepare("UPDATE payments SET status = 'expired' WHERE id = ? AND status = 'checkout_open'")->execute([(int) $activePayment['id']]);
+                    continue;
+                }
+
+                $metadata = $existingSession->metadata ?? null;
+                if ((bool) ($existingSession->livemode ?? false) !== ($this->mode() === 'live')
+                    || (int) ($metadata->surpricase_payment_id ?? 0) !== (int) $activePayment['id']
+                    || (int) ($metadata->surpricase_order_id ?? 0) !== (int) $activePayment['order_id']
+                    || (int) ($existingSession->amount_total ?? -1) !== (int) $activePayment['amount_cents']
+                    || strtolower((string) ($existingSession->currency ?? '')) !== strtolower((string) $activePayment['currency'])) {
+                    throw new \UnexpectedValueException("La session Stripe existante ne correspond pas au paiement enregistr\u{e9}.");
+                }
+
+                if ($existingSession->status === 'complete') {
+                    if ((string) ($existingSession->payment_status ?? '') === 'paid') {
+                        $this->markPaymentSucceeded((int) $activePayment['id'], (int) $activePayment['order_id'], $existingSession);
+                        $this->pdo->commit();
+                        $this->notifyPaymentOutcome((int) $activePayment['id'], 'succeeded', $baseUrl);
+                        return rtrim($baseUrl, '/').'/tableau-de-bord';
+                    }
+                    throw new PaymentInProgressException("Stripe confirme encore ce paiement. Actualisez votre compte dans quelques instants avant de r\u{e9}essayer.");
+                }
+                if ($existingSession->status !== 'open') {
+                    throw new PaymentInProgressException("Une session Stripe est en cours de v\u{e9}rification. Actualisez votre compte dans quelques instants.");
+                }
+
+                $allocationQuery = $this->pdo->prepare('SELECT order_id FROM payment_order_allocations WHERE payment_id = ? ORDER BY order_id');
+                $allocationQuery->execute([(int) $activePayment['id']]);
+                $allocatedOrderIds = array_map('intval', $allocationQuery->fetchAll(PDO::FETCH_COLUMN));
+                $expectedOrderIds = $currentOrderIds;
+                sort($allocatedOrderIds);
+                sort($expectedOrderIds);
+                $samePromotion = (string) ($activePayment['promotion_code'] ?? '') === (string) ($promoQuote['code'] ?? '');
+                if ($allocatedOrderIds === $expectedOrderIds
+                    && (int) $activePayment['amount_cents'] === $netTotal
+                    && $samePromotion
+                    && !empty($existingSession->url)) {
+                    $this->pdo->commit();
+                    return (string) $existingSession->url;
+                }
+
+                // Replacing a different open Checkout first prevents two sessions from charging the same order.
+                $this->client()->checkout->sessions->expire($checkoutId);
+                $this->pdo->prepare("UPDATE payments SET status = 'expired', failure_code = 'balance_replaced' WHERE id = ? AND status = 'checkout_open'")->execute([(int) $activePayment['id']]);
+                $this->promoCodes->finishPayment((int) $activePayment['id'], false);
+            }
             $anchor = $orders[0];
             $provider = $this->provider();
             $idempotencyKey = hash('sha256', $userId.':balance:'.implode(',', $orderIds).':'.bin2hex(random_bytes(16)));
