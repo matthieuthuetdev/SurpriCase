@@ -536,9 +536,44 @@ final class AppController
         if ($user instanceof Response) return $user;
         if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
 
-        $payments = $this->pdo->query("SELECT p.id AS payment_id, p.order_id, p.provider, p.status AS payment_attempt_status, p.amount_cents, p.currency, p.failure_code, p.created_at AS payment_created_at, p.paid_at, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM payments p JOIN orders o ON o.id = p.order_id ORDER BY p.id DESC LIMIT 250")->fetchAll();
+        $paymentRows = $this->pdo->query("SELECT p.id AS payment_id, o.id AS order_id, p.provider, p.status AS payment_attempt_status, COALESCE(pa.amount_cents, p.amount_cents, o.total_cents) AS amount_cents, COALESCE(p.currency, o.currency) AS currency, p.failure_code, COALESCE(p.created_at, o.created_at) AS payment_created_at, p.paid_at, o.user_id, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, u.first_name AS account_first_name, u.last_name AS account_last_name, u.email AS account_email, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM orders o JOIN users u ON u.id = o.user_id LEFT JOIN payments p ON p.order_id = o.id OR p.id IN (SELECT payment_id FROM payment_order_allocations WHERE order_id = o.id) LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id AND pa.order_id = o.id ORDER BY u.last_name, u.first_name, u.email, o.created_at DESC, p.id DESC")->fetchAll();
 
-        return $this->page($request, 'admin_payments', ['user' => $user, 'payments' => $payments]);
+        $paymentUsers = [];
+        foreach ($paymentRows as $payment) {
+            $userId = (int) $payment['user_id'];
+            $orderId = (int) $payment['order_id'];
+            $paymentUsers[$userId] ??= [
+                'first_name' => $payment['account_first_name'],
+                'last_name' => $payment['account_last_name'],
+                'email' => $payment['account_email'],
+                'orders' => [],
+            ];
+            $paymentUsers[$userId]['orders'][$orderId] ??= [];
+            $paymentUsers[$userId]['orders'][$orderId][] = $payment;
+        }
+
+        foreach ($paymentUsers as &$paymentUser) {
+            foreach ($paymentUser['orders'] as &$attempts) {
+                $paidAttempts = array_values(array_filter($attempts, static fn(array $attempt): bool => $attempt['payment_status'] === 'paid' && $attempt['payment_attempt_status'] === 'succeeded' && $attempt['provider'] === 'stripe'));
+                $promoPaidAttempts = array_values(array_filter($attempts, static fn(array $attempt): bool => $attempt['payment_status'] === 'paid' && $attempt['payment_attempt_status'] === 'succeeded' && $attempt['provider'] === 'promo_free'));
+                $activeAttempts = array_values(array_filter($attempts, static fn(array $attempt): bool => in_array($attempt['payment_attempt_status'], ['creating', 'checkout_open'], true)));
+                if ($paidAttempts !== []) {
+                    $attempts = [$paidAttempts[0]];
+                } elseif ($promoPaidAttempts !== []) {
+                    $attempts = [$promoPaidAttempts[0]];
+                } elseif ($activeAttempts !== []) {
+                    $attempts = [$activeAttempts[0]];
+                } else {
+                    $attempts = [$attempts[0]];
+                }
+                $attempts = $attempts[0];
+            }
+            unset($attempts);
+            uasort($paymentUser['orders'], static fn(array $left, array $right): int => strcmp((string) $right['payment_created_at'], (string) $left['payment_created_at']));
+        }
+        unset($paymentUser);
+
+        return $this->page($request, 'admin_payments', ['user' => $user, 'paymentUsers' => $paymentUsers]);
     }
 
     #[Route('/administration/maintenance', name: 'admin_site_maintenance', methods: ['GET', 'POST'])]
