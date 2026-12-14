@@ -2165,7 +2165,7 @@ final class AppController
 
         $actualDay = $this->currentAdventDay();
         $displayDay = $actualDay;
-        if ($limitedUnpaidAccess && $displayDay !== null) $displayDay = min($displayDay, 15);
+        if ($limitedUnpaidAccess && $displayDay !== null) $displayDay = min($displayDay, 17);
         $countOpens = $actualDay !== null;
         $daysUntilAvailable = [];
         for ($targetDay = 1; $targetDay <= 25; ++$targetDay) {
@@ -2184,7 +2184,7 @@ final class AppController
             if ($day === 25 && empty($calendar['include_day25'])) {
                 return new Response('Le cadeau du 25 décembre n’est pas activé.', 403);
             }
-            if ($limitedUnpaidAccess && (int) $day > 15) {
+            if ($limitedUnpaidAccess && (int) $day > 17) {
                 return new Response('Cette case n’est pas encore disponible.', 403);
             }
             if ($displayDay !== null && (int) $day > $displayDay) {
