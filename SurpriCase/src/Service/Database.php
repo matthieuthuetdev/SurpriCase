@@ -119,6 +119,7 @@ final class Database
                 recipient_email VARCHAR(254) NOT NULL DEFAULT '',
                 daily_reminder TINYINT(1) NOT NULL DEFAULT 0,
                 include_day25 TINYINT(1) NOT NULL DEFAULT 0,
+                allow_recipient_promo TINYINT(1) NOT NULL DEFAULT 0,
                 plan ENUM('leger','standard','pro') NOT NULL DEFAULT 'leger',
                 INDEX idx_calendars_user (user_id),
                 CONSTRAINT fk_calendars_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -162,6 +163,7 @@ final class Database
                 day_number TINYINT UNSIGNED NOT NULL,
                 message TEXT NOT NULL,
                 image_path VARCHAR(255) NOT NULL DEFAULT '',
+                is_special TINYINT(1) NOT NULL DEFAULT 0,
                 UNIQUE KEY uniq_calendar_day (calendar_id, day_number),
                 CONSTRAINT fk_days_calendar FOREIGN KEY (calendar_id) REFERENCES calendars(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
@@ -369,6 +371,7 @@ final class Database
                 total_cents BIGINT UNSIGNED NOT NULL,
                 tax_rate_basis_points SMALLINT UNSIGNED NULL,
                 tax_cents BIGINT UNSIGNED NULL,
+                promo_eligible TINYINT(1) NOT NULL DEFAULT 0,
                 recipient_first_name VARCHAR(120) NOT NULL DEFAULT '',
                 recipient_last_name VARCHAR(120) NOT NULL DEFAULT '',
                 recipient_email VARCHAR(254) NOT NULL DEFAULT '',
@@ -449,14 +452,19 @@ final class Database
                 id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 code VARCHAR(60) NOT NULL UNIQUE,
                 discount_percent TINYINT UNSIGNED NOT NULL,
-                applies_to ENUM('cheapest_calendar','order_total') NOT NULL,
+                applies_to ENUM('cheapest_calendar','order_total','cheapest_product') NOT NULL,
                 single_use TINYINT(1) NOT NULL DEFAULT 0,
                 per_account TINYINT(1) NOT NULL DEFAULT 0,
                 beta_only TINYINT(1) NOT NULL DEFAULT 0,
+                first_order_only TINYINT(1) NOT NULL DEFAULT 0,
+                valid_from DATE NULL,
+                expires_at DATE NULL,
+                source_recipient_id INT UNSIGNED NULL,
                 is_active TINYINT(1) NOT NULL DEFAULT 1,
                 created_by_user_id INT UNSIGNED NOT NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_promo_codes_active (is_active),
+                UNIQUE KEY uniq_promo_code_recipient_source (source_recipient_id),
                 CONSTRAINT fk_promo_code_creator FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS promo_code_redemptions (
@@ -653,6 +661,22 @@ final class Database
         // Make the calendar-to-order-item relationship nullable for existing demo calendars.
         $this->ensureColumn('calendars', 'order_item_id', 'BIGINT UNSIGNED NULL');
         $this->ensureColumn('calendars', 'include_day25', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('days', 'is_special', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('calendars', 'allow_recipient_promo', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('promo_codes', 'first_order_only', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('promo_codes', 'valid_from', 'DATE NULL');
+        $this->ensureColumn('promo_codes', 'expires_at', 'DATE NULL');
+        $this->ensureColumn('promo_codes', 'source_recipient_id', 'INT UNSIGNED NULL');
+        $this->ensureColumn('order_items', 'promo_eligible', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureIndex('promo_codes', 'uniq_promo_code_recipient_source', 'UNIQUE KEY uniq_promo_code_recipient_source (source_recipient_id)');
+        $promoScopeType = (string) $this->pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'promo_codes' AND COLUMN_NAME = 'applies_to'")->fetchColumn();
+        if (!str_contains($promoScopeType, 'cheapest_product')) {
+            $this->pdo->exec("ALTER TABLE promo_codes MODIFY applies_to ENUM('cheapest_calendar','order_total','cheapest_product') NOT NULL");
+        }
+        $hasPromoRecipientForeignKey = $this->pdo->query("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'promo_codes' AND CONSTRAINT_NAME = 'fk_promo_code_recipient_source'")->fetchColumn();
+        if (!(int) $hasPromoRecipientForeignKey) {
+            $this->pdo->exec('ALTER TABLE promo_codes ADD CONSTRAINT fk_promo_code_recipient_source FOREIGN KEY (source_recipient_id) REFERENCES calendar_recipients(id) ON DELETE SET NULL');
+        }
         $hasOrderItemIndex = $this->pdo->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendars' AND INDEX_NAME = 'idx_calendars_order_item'")->fetchColumn();
         if (!(int) $hasOrderItemIndex) {
             $this->pdo->exec('ALTER TABLE calendars ADD UNIQUE INDEX idx_calendars_order_item (order_item_id)');

@@ -522,7 +522,7 @@ final class AppController
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
         $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
-        $userCalendarStats = $this->pdo->query("SELECT u.first_name, u.last_name, u.email, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
+        $userCalendarStats = $this->pdo->query("SELECT u.first_name, u.last_name, u.email, (SELECT COUNT(*) FROM lottery_tickets lt WHERE lt.user_id = u.id) AS lottery_ticket_count, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
 
@@ -1909,6 +1909,8 @@ final class AppController
             }
             $this->checkCsrf($request);
             $message = trim((string) $request->request->get('message'));
+            $isSpecial = $request->request->getBoolean('is_special') ? 1 : 0;
+            $entry['is_special'] = $isSpecial;
             if (mb_strlen($message) > 1500) {
                 $entry['message'] = $message;
                 return $this->page($request, 'edit_day', ['calendar' => $calendar, 'day' => $day, 'entry' => $entry, 'aiBalance' => $aiBalance, 'canBuyAiCredits' => $canBuyAiCredits, 'error' => 'Le message ne peut pas dépasser 1 500 caractères.']);
@@ -1966,7 +1968,7 @@ final class AppController
 
             $this->pdo->beginTransaction();
             try {
-                $this->pdo->prepare('UPDATE days SET message = ? WHERE calendar_id = ? AND day_number = ?')->execute([$message, $calendarId, $day]);
+                $this->pdo->prepare('UPDATE days SET message = ?, is_special = ? WHERE calendar_id = ? AND day_number = ?')->execute([$message, $isSpecial, $calendarId, $day]);
                 if ($removedImagePaths) {
                     $deleteImage = $this->pdo->prepare('DELETE FROM day_images WHERE day_id = ? AND image_path = ?');
                     foreach ($removedImagePaths as $removedPath) {
@@ -2128,6 +2130,22 @@ final class AppController
         return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId, $request);
     }
 
+    #[Route('/tableau-de-bord/calendrier/{calendarId}/offre-destinataire', name: 'calendar_recipient_promo', requirements: ['calendarId' => '\\d+'], methods: ['POST'])]
+    public function calendarRecipientPromo(int $calendarId, Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        if (!$this->ownedCalendar($calendarId, (int) $user['id'])) return new Response('Calendrier introuvable.', 404);
+        $enabled = $request->request->getBoolean('allow_recipient_promo') ? 1 : 0;
+        $this->pdo->prepare('UPDATE calendars SET allow_recipient_promo = ? WHERE id = ? AND user_id = ?')->execute([$enabled, $calendarId, $user['id']]);
+        $this->pdo->prepare($enabled
+            ? "UPDATE promo_codes pc JOIN calendar_recipients cr ON cr.id = pc.source_recipient_id SET pc.is_active = 1 WHERE cr.calendar_id = ? AND pc.expires_at >= CURRENT_DATE AND pc.source_recipient_id IS NOT NULL"
+            : "UPDATE promo_codes pc JOIN calendar_recipients cr ON cr.id = pc.source_recipient_id SET pc.is_active = 0 WHERE cr.calendar_id = ? AND pc.source_recipient_id IS NOT NULL AND pc.is_active = 1")
+            ->execute([$calendarId]);
+        return $this->redirect('/tableau-de-bord/calendrier/'.$calendarId, $request);
+    }
+
     #[Route('/cadeau/{token}', name: 'recipient', requirements: ['token' => '[a-f0-9]{48}'], methods: ['GET', 'POST'])]
     public function recipient(string $token, Request $request): Response
     {
@@ -2162,6 +2180,11 @@ final class AppController
             $recipientAccountMatches = mb_strtolower((string) $account->fetchColumn()) === mb_strtolower((string) $calendar['recipient_email']);
         }
         $showAddReceived = !$isCreator && !$alreadyReceived;
+        $offerAvailable = !$isCreator && !empty($calendar['allow_recipient_promo']) && !empty($calendar['recipient_id']);
+        $offerCode = null;
+        if (!$request->isMethod('POST') && $offerAvailable && $request->query->getBoolean('show_offer')) {
+            $offerCode = $this->promoCodes->issueRecipientOffer((int) $calendar['recipient_id'], (int) $calendar['user_id']);
+        }
 
         $actualDay = $this->currentAdventDay();
         $displayDay = $actualDay;
@@ -2211,6 +2234,7 @@ final class AppController
                 'receivedCalendarStatus' => $receivedCalendarStatus,
                 'opened' => $day,
                 'openedEntry' => $entry,
+                'offerAvailable' => $offerAvailable,
             ]);
         }
 
@@ -2225,6 +2249,7 @@ final class AppController
             'showAddReceived' => $showAddReceived,
             'recipientAccountMatches' => $recipientAccountMatches,
             'receivedCalendarStatus' => $receivedCalendarStatus,
+            'offerCode' => $offerCode,
         ]);
     }
 

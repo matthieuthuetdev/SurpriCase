@@ -7,3 +7,5 @@
 
 .invitation-editor{border:1px solid var(--line);border-radius:1rem;background:var(--cream);padding:1rem}.invitation-editor>summary{list-style:none;display:inline-flex;cursor:pointer}.invitation-editor>summary::-webkit-details-marker{display:none}.invitation-editor[open]>summary{margin-bottom:1rem}.invitation-editor-heading{padding:.25rem 0}.invitation-email-form{border-top:1px solid var(--line);padding-top:1rem}.invitation-schedule{padding:1rem;border:1px solid var(--line);border-radius:.85rem;background:#fff}.invitation-schedule legend{color:var(--ink);margin-bottom:.75rem}.invitation-schedule .choice-card{padding:.8rem 1rem}
 .received-calendar-card{border:1px solid var(--line);border-radius:1rem}.received-calendar-message{border-left:3px solid var(--love);padding:.75rem 1rem;background:var(--cream);white-space:pre-line}
+
+.day-edit-card-special{border-color:var(--love);background:linear-gradient(145deg,#fff8f6,#fff)!important;box-shadow:0 0 .8rem #a43e4333,inset 0 0 0 1px #f1c2bc}.day-edit-card-special .day-number{color:var(--love)}

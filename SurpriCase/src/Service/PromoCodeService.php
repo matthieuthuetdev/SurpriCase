@@ -44,11 +44,20 @@ final class PromoCodeService
             $codeQuery->execute([$code]);
             $promo = $codeQuery->fetch();
             if (!$promo) throw new \InvalidArgumentException('Ce code promotionnel est invalide ou désactivé.');
+            $today = (new \DateTimeImmutable('today', new \DateTimeZone('Europe/Paris')))->format('Y-m-d');
+            if (!empty($promo['valid_from']) && $promo['valid_from'] > $today) throw new \InvalidArgumentException('Ce code sera valable à partir du '.$promo['valid_from'].'.');
+            if (!empty($promo['expires_at']) && $promo['expires_at'] < $today) throw new \InvalidArgumentException('La date de validité de ce code est dépassée.');
 
             if ((int) $promo['beta_only'] === 1) {
                 $beta = $this->pdo->prepare("SELECT 1 FROM payment_beta_testers WHERE user_id = ? AND status = 'accepted' LIMIT 1");
                 $beta->execute([$userId]);
                 if (!$beta->fetchColumn()) throw new \InvalidArgumentException('Ce code est réservé aux bêta-testeurs acceptés.');
+            }
+
+            if ((int) ($promo['first_order_only'] ?? 0) === 1) {
+                $priorOrder = $this->pdo->prepare("SELECT 1 FROM orders WHERE user_id = ? AND payment_status = 'paid' AND status NOT IN ('cancelled','refunded') LIMIT 1 FOR UPDATE");
+                $priorOrder->execute([$userId]);
+                if ($priorOrder->fetchColumn()) throw new \InvalidArgumentException('Ce code est réservé à votre première commande.');
             }
 
             $baseCents = $totalCents;
@@ -60,6 +69,14 @@ final class PromoCodeService
                 $baseCents = (int) ($cheapestItem['unit_price_cents'] ?? 0);
                 $discountOrderId = (int) ($cheapestItem['order_id'] ?? $orderId);
                 if ($baseCents < 1) throw new \InvalidArgumentException('Cette commande ne contient aucun calendrier auquel appliquer le code.');
+            } elseif ($promo['applies_to'] === 'cheapest_product') {
+                // Only explicitly flagged launch products qualify; existing calendar lines default to ineligible.
+                $product = $this->pdo->prepare('SELECT oi.order_id, oi.unit_price_cents FROM order_items oi WHERE oi.order_id = ? AND oi.promo_eligible = 1 ORDER BY oi.unit_price_cents, oi.id LIMIT 1');
+                $product->execute([$orderId]);
+                $productItem = $product->fetch();
+                $baseCents = (int) ($productItem['unit_price_cents'] ?? 0);
+                $discountOrderId = (int) ($productItem['order_id'] ?? $orderId);
+                if ($baseCents < 1) throw new \InvalidArgumentException('Cette commande ne contient aucun nouveau produit éligible à ce code.');
             }
             $discountCents = intdiv($baseCents * (int) $promo['discount_percent'] + 50, 100);
             $discountCents = min($totalCents, max(0, $discountCents));
@@ -74,7 +91,7 @@ final class PromoCodeService
             $singleUse = (int) $promo['single_use'] === 1;
             // A discount limited to one calendar must only be claimable once
             // per account, even for promo codes created before this rule.
-            $perAccount = $promo['applies_to'] === 'cheapest_calendar' || (int) $promo['per_account'] === 1;
+            $perAccount = in_array($promo['applies_to'], ['cheapest_calendar', 'cheapest_product'], true) || (int) $promo['per_account'] === 1;
             $existing = false;
             if ($singleUse) {
                 $claim = $this->pdo->prepare('SELECT id, user_id, order_id, status FROM promo_code_redemptions WHERE promo_code_id = ? AND single_use_lock = 1 LIMIT 1 FOR UPDATE');
@@ -185,20 +202,51 @@ final class PromoCodeService
         $code = strtoupper(trim((string) ($data['code'] ?? '')));
         $percent = filter_var($data['discount_percent'] ?? null, FILTER_VALIDATE_INT);
         $scope = (string) ($data['applies_to'] ?? '');
+        $expiresAt = trim((string) ($data['expires_at'] ?? ''));
         if (!preg_match('/^[A-Z0-9_-]{3,60}$/', $code)) throw new \InvalidArgumentException('Le code doit contenir de 3 à 60 lettres, chiffres, tirets ou tirets bas.');
         if ($percent === false || $percent < 1 || $percent > 100) throw new \InvalidArgumentException('Le pourcentage doit être compris entre 1 et 100. Une remise totale valide la commande sans passer par Stripe.');
-        if (!in_array($scope, ['cheapest_calendar', 'order_total'], true)) throw new \InvalidArgumentException('Choisissez une portée de remise valide.');
+        if (!in_array($scope, ['cheapest_calendar', 'order_total', 'cheapest_product'], true)) throw new \InvalidArgumentException('Choisissez une portée de remise valide.');
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $expiresAt);
+        if (!$date || $date->format('Y-m-d') !== $expiresAt || $date < new \DateTimeImmutable('today', new \DateTimeZone('Europe/Paris'))) throw new \InvalidArgumentException('Saisissez une date d’expiration valide, égale ou postérieure à aujourd’hui.');
 
         // Calendar-scoped codes are always limited to one redemption per account.
-        $perAccount = $scope === 'cheapest_calendar' || !empty($data['per_account']);
+        $perAccount = in_array($scope, ['cheapest_calendar', 'cheapest_product'], true) || !empty($data['per_account']);
 
         try {
-            $this->pdo->prepare('INSERT INTO promo_codes (code, discount_percent, applies_to, single_use, per_account, beta_only, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$code, $percent, $scope, !empty($data['single_use']) ? 1 : 0, $perAccount ? 1 : 0, !empty($data['beta_only']) ? 1 : 0, $adminId]);
+            $this->pdo->prepare('INSERT INTO promo_codes (code, discount_percent, applies_to, single_use, per_account, beta_only, expires_at, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$code, $percent, $scope, !empty($data['single_use']) ? 1 : 0, $perAccount ? 1 : 0, !empty($data['beta_only']) ? 1 : 0, $expiresAt, $adminId]);
         } catch (\PDOException $exception) {
             if ((string) $exception->getCode() === '23000') throw new \InvalidArgumentException('Ce code promotionnel existe déjà.');
             throw $exception;
         }
+    }
+
+    public function issueRecipientOffer(int $recipientId, int $ownerUserId): string
+    {
+        $existing = $this->pdo->prepare('SELECT code FROM promo_codes WHERE source_recipient_id = ? LIMIT 1');
+        $existing->execute([$recipientId]);
+        $code = $existing->fetchColumn();
+        if (is_string($code) && $code !== '') return $code;
+
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
+        $launchDate = new \DateTimeImmutable('2027-01-01', new \DateTimeZone('Europe/Paris'));
+        $validFromDate = $now > $launchDate ? $now : $launchDate;
+        $validFrom = $validFromDate->format('Y-m-d');
+        $expiry = $validFromDate->modify('+1 year -1 day')->format('Y-m-d');
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            $code = 'SURP-'.strtoupper(bin2hex(random_bytes(12)));
+            try {
+                $this->pdo->prepare("INSERT INTO promo_codes (code, discount_percent, applies_to, single_use, per_account, beta_only, first_order_only, valid_from, expires_at, source_recipient_id, created_by_user_id) VALUES (?, 30, 'cheapest_product', 1, 1, 0, 1, ?, ?, ?, ?)")
+                    ->execute([$code, $validFrom, $expiry, $recipientId, $ownerUserId]);
+                return $code;
+            } catch (\PDOException $exception) {
+                if ((string) $exception->getCode() !== '23000') throw $exception;
+                $existing->execute([$recipientId]);
+                $code = $existing->fetchColumn();
+                if (is_string($code) && $code !== '') return $code;
+            }
+        }
+        throw new \RuntimeException('Impossible de créer le code de bienvenue du destinataire.');
     }
 
     public function adminToggle(int $promoId): bool
@@ -210,6 +258,6 @@ final class PromoCodeService
 
     public function adminList(): array
     {
-        return $this->pdo->query("SELECT pc.*, GREATEST(pc.per_account, pc.applies_to = 'cheapest_calendar') AS effective_per_account, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'redeemed') AS redemption_count, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'reserved' AND r.reserved_until > CURRENT_TIMESTAMP) AS reservation_count FROM promo_codes pc ORDER BY pc.created_at DESC, pc.id DESC")->fetchAll();
+        return $this->pdo->query("SELECT pc.*, GREATEST(pc.per_account, pc.applies_to IN ('cheapest_calendar','cheapest_product')) AS effective_per_account, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'redeemed') AS redemption_count, (SELECT COUNT(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.status = 'reserved' AND r.reserved_until > CURRENT_TIMESTAMP) AS reservation_count FROM promo_codes pc ORDER BY pc.created_at DESC, pc.id DESC")->fetchAll();
     }
 }
