@@ -61,6 +61,6 @@ La publication réelle reste liée au choix d’un hébergeur, d’un domaine et
 
 ## Deployment updates
 
-Run `php update.php` from the repository root (the directory containing `.git` and the `SurpriCase` application directory). The script enables `MAINTENANCE=1` in `SurpriCase/.env.local`, pulls `main`, installs the locked Composer dependencies, runs database migrations, clears the production cache, checks the homepage over HTTPS, and then disables maintenance. You may pass another HTTPS URL and branch: `php update.php https://example.com/ feature-branch`.
+Run `php update.php` from the Symfony project root (the directory containing `bin/console`). The script enables `MAINTENANCE=1` in `.env.local`, pulls `main` from the parent Git repository, installs the locked Composer dependencies, runs database migrations, clears the production cache, checks the homepage over HTTPS, and then disables maintenance. You may pass another HTTPS URL and branch: `php update.php https://example.com/ feature-branch`.
 
 The account running the script needs write access to `.env.local`, Git, Composer, PHP with cURL, and database access. If any step fails, the site stays in maintenance; fix the issue and rerun the script. Existing saved calendars, photos, and account data are preserved. Visitors interrupted while submitting a form are told to verify whether it was saved before submitting again.

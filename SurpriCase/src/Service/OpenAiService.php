@@ -41,6 +41,22 @@ final class OpenAiService
         return ['bytes' => $bytes, 'model' => (string) ($result['model'] ?? $model), 'usage' => $result['usage'] ?? [], 'request_id' => $result['id'] ?? null];
     }
 
+    public function summarizeAdminSupport(array $events): string
+    {
+        $safeEvents = array_map(static fn (array $event): array => [
+            'heure' => (string) ($event['created_at'] ?? ''),
+            'type' => (string) ($event['event_type'] ?? ''),
+            'page_ou_action' => (string) ($event['page_label'] ?? ''),
+            'methode' => (string) ($event['http_method'] ?? ''),
+            'resultat_http' => (int) ($event['response_status'] ?? 0),
+        ], $events);
+        $result = $this->text(
+            'Rédige un bref résumé factuel en français d’une session de support SurpriCase à partir de la liste de pages consultées et d’actions. N’invente rien, ne déduis aucun contenu de champ, ne donne aucun conseil. Mentionne les pages et actions principales dans l’ordre et les éventuelles réponses HTTP en erreur. 5 phrases maximum.',
+            json_encode($safeEvents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        );
+        return mb_substr($result['text'], 0, 4000);
+    }
+
     private function request(string $url, array $payload): array
     {
         $key = $this->setting('OPENAI_API_KEY', '');

@@ -41,6 +41,7 @@ final class MaintenanceSubscriber implements EventSubscriberInterface
             $event->setResponse(new JsonResponse($payload, $active && !$admin ? Response::HTTP_SERVICE_UNAVAILABLE : Response::HTTP_OK, [
                 'Cache-Control' => 'no-store, private',
                 'Retry-After' => $active ? '3' : '0',
+                'X-SurpriCase-Maintenance-Response' => '1',
             ]));
             return;
         }
@@ -54,6 +55,7 @@ final class MaintenanceSubscriber implements EventSubscriberInterface
             'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
             'Retry-After' => '3',
             'X-Robots-Tag' => 'noindex, nofollow',
+            'X-SurpriCase-Maintenance-Response' => '1',
         ]));
     }
 

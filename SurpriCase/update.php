@@ -7,8 +7,8 @@ if (PHP_SAPI !== 'cli') {
     exit("Not found\n");
 }
 
-$repositoryDir = __DIR__;
-$appDir = $repositoryDir.DIRECTORY_SEPARATOR.'SurpriCase';
+$appDir = __DIR__;
+$repositoryDir = dirname($appDir);
 $environmentFile = $appDir.DIRECTORY_SEPARATOR.'.env.local';
 $maintenanceFile = $appDir.DIRECTORY_SEPARATOR.'var'.DIRECTORY_SEPARATOR.'maintenance-active';
 $tokenFile = $appDir.DIRECTORY_SEPARATOR.'var'.DIRECTORY_SEPARATOR.'maintenance-health-token';

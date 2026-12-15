@@ -52,6 +52,36 @@ final class Database
                 email VARCHAR(254) NOT NULL UNIQUE,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS admin_support_requests (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                admin_user_id INT UNSIGNED NOT NULL,
+                reason VARCHAR(1000) NOT NULL,
+                status VARCHAR(24) NOT NULL DEFAULT 'pending',
+                token_hash CHAR(64) CHARACTER SET ascii NOT NULL UNIQUE,
+                requested_at DATETIME NOT NULL,
+                decision_at DATETIME NULL,
+                consent_expires_at DATETIME NULL,
+                started_at DATETIME NULL,
+                ended_at DATETIME NULL,
+                summary TEXT NULL,
+                INDEX idx_admin_support_user (user_id, requested_at),
+                INDEX idx_admin_support_admin_status (admin_user_id, status, consent_expires_at),
+                CONSTRAINT fk_admin_support_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_admin_support_admin FOREIGN KEY (admin_user_id) REFERENCES users(id) ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS admin_support_events (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                request_id BIGINT UNSIGNED NOT NULL,
+                event_type VARCHAR(16) NOT NULL,
+                route_name VARCHAR(160) NOT NULL DEFAULT '',
+                page_label VARCHAR(255) NOT NULL DEFAULT '',
+                http_method VARCHAR(8) NOT NULL,
+                response_status SMALLINT UNSIGNED NOT NULL,
+                created_at DATETIME NOT NULL,
+                INDEX idx_admin_support_events (request_id, id),
+                CONSTRAINT fk_admin_support_event_request FOREIGN KEY (request_id) REFERENCES admin_support_requests(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS lottery_drops (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 user_id INT UNSIGNED NOT NULL,

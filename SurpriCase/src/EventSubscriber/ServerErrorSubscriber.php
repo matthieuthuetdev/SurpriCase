@@ -37,7 +37,12 @@ final class ServerErrorSubscriber implements EventSubscriberInterface
     public function onKernelResponse(ResponseEvent $event): void
     {
         $request = $event->getRequest();
-        $statusCode = $event->getResponse()->getStatusCode();
+        $response = $event->getResponse();
+        if ($response->headers->get('X-SurpriCase-Maintenance-Response') === '1') {
+            return;
+        }
+
+        $statusCode = $response->getStatusCode();
         if ($statusCode < 500 || $request->attributes->getBoolean('_surpricase_error_reported')) {
             return;
         }

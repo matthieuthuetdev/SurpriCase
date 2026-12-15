@@ -174,6 +174,55 @@ final class Mailer
         $this->send($recipient, 'Rapport des retours bêta SurpriCase', "Rapport des retours bêta ($respondentCount réponses)\n\n$report", $html);
     }
 
+    public function sendAdminSupportRequest(string $recipient, string $firstName, string $adminName, string $reason, string $acceptUrl, string $declineUrl, string $requestedAt): void
+    {
+        $escape = fn (string $value): string => $this->escapeMail($value);
+        $text = "Bonjour $firstName,\n\n$adminName vous demande l’autorisation d’accéder temporairement à votre compte SurpriCase.\n\nMotif : $reason\nDemandée le : $requestedAt\n\nPendant la session, l’administrateur pourra consulter les pages et données de votre compte et effectuer des actions comme vous. Les pages consultées et actions seront journalisées, sans enregistrer le contenu des champs saisis, les mots de passe, codes de connexion ni données de paiement.\n\nVous pourrez interrompre la session à tout moment. Si vous acceptez, l’autorisation expirera après 5 heures si vous acceptez entre 5 h et 22 h, ou après 12 heures si vous acceptez entre 22 h et 5 h. L’administrateur devra démarrer le contrôle avant cette échéance.\n\nAccepter : $acceptUrl\nRefuser : $declineUrl\n\nSi vous n’êtes pas à l’origine de cette demande, ignorez ce message.";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;background:#f7f2ef;padding:24px;color:#30282a"><main style="max-width:620px;margin:auto;background:#fff;padding:28px;border-radius:14px"><h1 style="color:#9e3447">Demande d’accès temporaire à votre compte</h1><p>Bonjour '.$escape($firstName).',</p><p><strong>'.$escape($adminName).'</strong> vous demande l’autorisation d’accéder temporairement à votre compte SurpriCase.</p><div style="padding:16px;background:#fff8f8;border-radius:10px"><strong>Motif de la demande</strong><p style="white-space:pre-wrap">'.$escape($reason).'</p><small>Demandée le '.$escape($requestedAt).'</small></div><h2 style="font-size:18px">Ce que permet cet accès</h2><p>L’administrateur pourra consulter les pages et données de votre compte et effectuer des actions comme vous. Les pages consultées et actions seront journalisées. Le contenu des champs saisis, les mots de passe, codes de connexion et données de paiement ne seront pas enregistrés.</p><p>Vous pourrez interrompre le contrôle à tout moment. Après votre acceptation, l’autorisation expirera au bout de <strong>5 heures</strong> si vous acceptez entre 5 h et 22 h, ou de <strong>12 heures</strong> si vous acceptez entre 22 h et 5 h. L’administrateur devra démarrer le contrôle avant cette échéance.</p><p><a href="'.$escape($acceptUrl).'" style="display:inline-block;background:#9e3447;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px">Examiner la demande</a></p><p style="font-size:13px;color:#766b6e">Sur la page suivante, vous pourrez accepter ou refuser explicitement. Si vous n’êtes pas à l’origine de cette demande, ignorez ce message.</p></main></body></html>';
+        $this->send($recipient, 'Demande de contrôle temporaire de votre compte SurpriCase', $text, $html);
+    }
+
+    public function sendAdminSupportAccepted(string $recipient, string $userName, string $userEmail, string $reason, string $expiresAt): void
+    {
+        $text = "$userName ($userEmail) a accepté votre demande de contrôle du compte.\n\nMotif : $reason\nL’autorisation expire le $expiresAt. Démarrez le contrôle depuis l’administration avant cette échéance.";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;color:#30282a"><h1>Demande acceptée</h1><p>'.$this->escapeMail($userName).' ('.$this->escapeMail($userEmail).') a accepté votre demande.</p><p><strong>Motif :</strong> '.$this->escapeMail($reason).'</p><p>L’autorisation expire le <strong>'.$this->escapeMail($expiresAt).'</strong>. Démarrez le contrôle depuis l’administration avant cette échéance.</p></body></html>';
+        $this->send($recipient, 'Demande de contrôle acceptée — SurpriCase', $text, $html);
+    }
+
+    public function sendAdminSupportDeclined(string $recipient, string $userName, string $userEmail, string $reason): void
+    {
+        $text = "$userName ($userEmail) a refusé la demande de contrôle de son compte. Aucun accès ne sera accordé.\nMotif initial : $reason";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;color:#30282a"><h1>Demande refusée</h1><p>'.$this->escapeMail($userName).' ('.$this->escapeMail($userEmail).') a refusé la demande de contrôle. Aucun accès ne sera accordé.</p><p><strong>Motif initial :</strong> '.$this->escapeMail($reason).'</p></body></html>';
+        $this->send($recipient, 'Demande de contrôle refusée — SurpriCase', $text, $html);
+    }
+
+    public function sendAdminSupportFinished(string $recipient, string $firstName, string $adminName, string $reason, string $startedAt, string $endedAt, string $duration, string $summary, bool $interrupted = false): void
+    {
+        $status = $interrupted ? 'Vous avez interrompu le contrôle' : 'Le contrôle est terminé';
+        $text = "Bonjour $firstName,\n\n$status par $adminName.\nMotif : $reason\nDébut : $startedAt\nFin : $endedAt\nDurée : $duration\n\nRésumé des pages et actions (sans contenu des champs saisis) :\n$summary\n\nL’historique est disponible dans la rubrique « Mon compte ».";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;background:#f7f2ef;padding:24px;color:#30282a"><main style="max-width:620px;margin:auto;background:#fff;padding:28px;border-radius:14px"><h1 style="color:#9e3447">'.$this->escapeMail($status).'</h1><p>Bonjour '.$this->escapeMail($firstName).',</p><p>Le contrôle demandé par '.$this->escapeMail($adminName).' est terminé.</p><p><strong>Motif :</strong> '.$this->escapeMail($reason).'<br><strong>Début :</strong> '.$this->escapeMail($startedAt).'<br><strong>Fin :</strong> '.$this->escapeMail($endedAt).'<br><strong>Durée :</strong> '.$this->escapeMail($duration).'</p><h2 style="font-size:18px">Résumé des pages et actions</h2><p style="white-space:pre-wrap">'.$this->escapeMail($summary).'</p><p style="font-size:13px;color:#766b6e">Le journal ne contient pas le contenu des champs saisis. Retrouvez l’historique dans « Mon compte ».</p></main></body></html>';
+        $this->send($recipient, 'Fin du contrôle temporaire de votre compte SurpriCase', $text, $html);
+    }
+
+    public function sendAdminSupportInterrupted(string $recipient, string $userName, string $userEmail, string $interruptedAt): void
+    {
+        $text = "$userName ($userEmail) a interrompu le contrôle de son compte le $interruptedAt. L’accès administrateur a été révoqué.";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;color:#30282a"><h1>Contrôle interrompu</h1><p>'.$this->escapeMail($userName).' ('.$this->escapeMail($userEmail).') a interrompu le contrôle le '.$this->escapeMail($interruptedAt).'.</p><p>L’accès administrateur a été révoqué.</p></body></html>';
+        $this->send($recipient, 'Contrôle SurpriCase interrompu par l’utilisateur', $text, $html);
+    }
+
+    public function sendAdminSupportConsentWithdrawn(string $recipient, string $userName, string $userEmail, string $reason): void
+    {
+        $text = "$userName ($userEmail) a retiré son consentement avant le démarrage du contrôle. La demande n’est plus valable.\nMotif initial : $reason";
+        $html = '<!doctype html><html lang="fr"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;color:#30282a"><h1>Consentement retiré</h1><p>'.$this->escapeMail($userName).' ('.$this->escapeMail($userEmail).') a retiré son consentement avant le démarrage du contrôle. La demande n’est plus valable.</p><p><strong>Motif initial :</strong> '.$this->escapeMail($reason).'</p></body></html>';
+        $this->send($recipient, 'Consentement au contrôle retiré — SurpriCase', $text, $html);
+    }
+
+    private function escapeMail(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
     public function sendPaymentStatus(string $recipient, array $order, array $items, bool $succeeded, bool $testMode, string $paymentUrl, bool $complimentary = false): void
     {
         $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

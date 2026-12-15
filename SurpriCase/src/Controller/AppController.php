@@ -171,6 +171,7 @@ final class AppController
     #[Route('/inscription', name: 'register', methods: ['GET', 'POST'])]
     public function register(Request $request): Response
     {
+        if ($request->getSession()->has('admin_support_request_id')) return $this->redirect('/tableau-de-bord', $request);
         if (!$request->isMethod('POST')) {
             $this->rememberReceivedCalendarClaim($request);
             return $this->page($request, 'auth', ['mode' => 'register']);
@@ -199,6 +200,7 @@ final class AppController
     #[Route('/connexion', name: 'login', methods: ['GET', 'POST'])]
     public function login(Request $request): Response
     {
+        if ($request->getSession()->has('admin_support_request_id')) return $this->redirect('/tableau-de-bord', $request);
         if (!$request->isMethod('POST')) {
             $this->rememberReceivedCalendarClaim($request);
             return $this->page($request, 'auth', ['mode' => 'login']);
@@ -252,6 +254,9 @@ final class AppController
                     ? '/calendriers-recus?ajoute=1'
                     : '/calendriers-recus?claim_error=1';
             }
+            if ($this->activeAdminSupportForUser((int) $user['id'], $request) || $this->acceptedAdminSupportForUser((int) $user['id'])) {
+                $destination = '/mon-compte/controle';
+            }
             $response = $this->redirect($destination, $request);
             $this->setRememberLogin($request, $response, (int) $user['id'], $rememberMe);
 
@@ -277,6 +282,11 @@ final class AppController
     public function logout(Request $request): Response
     {
         $this->checkCsrf($request);
+        $supportRequestId = (int) $request->getSession()->get('admin_support_request_id', 0);
+        $adminId = (int) $request->getSession()->get('user_id', 0);
+        if ($supportRequestId > 0 && $this->isAdminSupportOwner($supportRequestId, $adminId)) {
+            $this->finishAdminSupport($supportRequestId, 'completed', false, $request);
+        }
         $this->revokeRememberToken((string) $request->cookies->get(self::REMEMBER_COOKIE, ''));
         $request->getSession()->invalidate();
         $response = $this->redirect('/', $request);
@@ -398,6 +408,10 @@ final class AppController
         $statement = $this->pdo->prepare('SELECT is_active FROM newsletter_subscribers WHERE email = ?');
         $statement->execute([$user['email']]);
         $newsletterSubscribed = (bool) $statement->fetchColumn();
+        $supportHistoryQuery = $this->pdo->prepare("SELECT r.id, r.reason, r.status, CASE r.status WHEN 'completed' THEN 'Terminé' WHEN 'interrupted' THEN 'Interrompu' WHEN 'declined' THEN 'Refusé' WHEN 'expired' THEN 'Expiré' WHEN 'revoked' THEN 'Consentement retiré' ELSE r.status END AS status_label, r.requested_at, r.started_at, r.ended_at, r.summary, u.first_name AS admin_first_name, u.last_name AS admin_last_name FROM admin_support_requests r JOIN users u ON u.id = r.admin_user_id WHERE r.user_id = ? AND r.status IN ('completed', 'interrupted', 'declined', 'expired', 'revoked') ORDER BY r.requested_at DESC LIMIT 20");
+        $supportHistoryQuery->execute([(int) $user['id']]);
+        $supportHistory = $supportHistoryQuery->fetchAll();
+        $activeSupportRequest = $this->activeAdminSupportForUser((int) $user['id'], $request) ?? $this->acceptedAdminSupportForUser((int) $user['id']);
 
         return $this->page($request, 'account', [
             'user' => $user,
@@ -406,6 +420,8 @@ final class AppController
             'newsletterSubscribed' => $newsletterSubscribed,
             'isNewsletterAdmin' => $this->isNewsletterAdmin($user),
             'paymentAccessAllowed' => $this->stripePayments->mode() !== 'test' || $this->isPaymentBetaTester((int) $user['id']),
+            'supportHistory' => $supportHistory,
+            'activeSupportRequest' => $activeSupportRequest,
         ]);
     }
 
@@ -499,8 +515,209 @@ final class AppController
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
         if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
+        $this->pdo->exec("UPDATE admin_support_requests SET status = 'expired' WHERE status = 'pending' AND requested_at < UTC_TIMESTAMP() - INTERVAL 7 DAY");
+        $this->pdo->exec("UPDATE admin_support_requests SET status = 'expired' WHERE status = 'accepted' AND consent_expires_at <= UTC_TIMESTAMP()");
+        $acceptedSupportRequests = $this->pdo->query("SELECT r.id, r.reason, r.requested_at, r.consent_expires_at, u.first_name, u.last_name, u.email FROM admin_support_requests r JOIN users u ON u.id = r.user_id WHERE r.admin_user_id = ".(int) $user['id']." AND r.status = 'accepted' AND r.consent_expires_at > UTC_TIMESTAMP() ORDER BY r.decision_at DESC")->fetchAll();
+        $pendingSupportRequests = $this->pdo->query("SELECT r.id, r.reason, r.requested_at, u.first_name, u.last_name, u.email FROM admin_support_requests r JOIN users u ON u.id = r.user_id WHERE r.admin_user_id = ".(int) $user['id']." AND r.status = 'pending' ORDER BY r.requested_at DESC LIMIT 10")->fetchAll();
+        $supportNotices = $request->getSession()->getFlashBag()->get('admin_support_notice');
 
-        return $this->page($request, 'admin_home', ['user' => $user]);
+        return $this->page($request, 'admin_home', ['user' => $user, 'acceptedSupportRequests' => $acceptedSupportRequests, 'pendingSupportRequests' => $pendingSupportRequests, 'supportNotices' => $supportNotices]);
+    }
+
+    #[Route('/administration/controle/demander/{userId}', name: 'admin_support_request', requirements: ['userId' => '\\d+'], methods: ['GET', 'POST'])]
+    public function adminSupportRequest(int $userId, Request $request): Response
+    {
+        $admin = $this->requireUser($request);
+        if ($admin instanceof Response) return $admin;
+        if (!$this->isNewsletterAdmin($admin)) return new Response('Page introuvable.', 404);
+        $statement = $this->pdo->prepare('SELECT id, first_name, last_name, email FROM users WHERE id = ?');
+        $statement->execute([$userId]);
+        $target = $statement->fetch();
+        if (!$target || (int) $target['id'] === (int) $admin['id']) return new Response('Compte introuvable.', 404);
+
+        $error = null;
+        $reason = '';
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $reason = trim((string) $request->request->get('reason', ''));
+            if ($reason === '' || mb_strlen($reason) > 1000) {
+                $error = 'Indiquez le motif du contrôle (1 000 caractères maximum).';
+            } else {
+                $this->pdo->prepare("UPDATE admin_support_requests SET status = 'expired' WHERE user_id = ? AND admin_user_id = ? AND status = 'pending' AND requested_at < UTC_TIMESTAMP() - INTERVAL 7 DAY")->execute([$userId, (int) $admin['id']]);
+                $existing = $this->pdo->prepare("SELECT id FROM admin_support_requests WHERE user_id = ? AND admin_user_id = ? AND (status IN ('pending','active') OR (status = 'accepted' AND consent_expires_at > UTC_TIMESTAMP())) LIMIT 1");
+                $existing->execute([$userId, (int) $admin['id']]);
+                if ($existing->fetchColumn()) {
+                    $error = 'Une demande de contrôle est déjà en attente ou active pour ce compte.';
+                } else {
+                    $rawToken = bin2hex(random_bytes(32));
+                    $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+                    $this->pdo->prepare("INSERT INTO admin_support_requests (user_id, admin_user_id, reason, status, token_hash, requested_at) VALUES (?, ?, ?, 'pending', ?, ?)")
+                        ->execute([$userId, (int) $admin['id'], $reason, hash('sha256', $rawToken), $now->format('Y-m-d H:i:s')]);
+                    $tokenUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/').'/controle-compte/demande/'.$rawToken;
+                    $requestedAt = $now->setTimezone(new \DateTimeZone('Europe/Paris'))->format('d/m/Y à H\hi');
+                    try {
+                        $this->mailer->sendAdminSupportRequest((string) $target['email'], (string) $target['first_name'], trim((string) $admin['first_name'].' '.$admin['last_name']), $reason, $tokenUrl, $tokenUrl, $requestedAt);
+                        $request->getSession()->getFlashBag()->add('admin_support_notice', 'La demande de contrôle a été envoyée par e-mail.');
+                        return $this->redirect('/administration/statistiques', $request);
+                    } catch (\Throwable $exception) {
+                        $this->pdo->prepare("UPDATE admin_support_requests SET status = 'email_failed' WHERE token_hash = ?")->execute([hash('sha256', $rawToken)]);
+                        $this->errorReporter->report($exception, $request);
+                        $error = 'Le courriel n’a pas pu être envoyé. La demande n’est pas active.';
+                    }
+                }
+            }
+        }
+
+        return $this->page($request, 'admin_support_request', ['user' => $admin, 'target' => $target, 'reason' => $reason, 'error' => $error]);
+    }
+
+    #[Route('/controle-compte/demande/{token}', name: 'admin_support_decision', requirements: ['token' => '[a-f0-9]{64}'], methods: ['GET', 'POST'])]
+    public function adminSupportDecision(string $token, Request $request): Response
+    {
+        $statement = $this->pdo->prepare("SELECT r.*, u.first_name, u.last_name, u.email, a.first_name AS admin_first_name, a.last_name AS admin_last_name FROM admin_support_requests r JOIN users u ON u.id = r.user_id JOIN users a ON a.id = r.admin_user_id WHERE r.token_hash = ? AND r.status = 'pending' AND r.requested_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY");
+        $statement->execute([hash('sha256', $token)]);
+        $supportRequest = $statement->fetch();
+        if (!$supportRequest) return $this->page($request, 'admin_support_decision', ['supportRequest' => null, 'decisionToken' => $token]);
+        $notice = null;
+        if ($request->isMethod('POST')) {
+            $this->checkCsrf($request);
+            $decision = (string) $request->request->get('decision', '');
+            if (!in_array($decision, ['accept', 'decline'], true)) {
+                $notice = 'Choisissez accepter ou refuser la demande.';
+            } else {
+                $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+                $status = $decision === 'accept' ? 'accepted' : 'declined';
+                $expiresAt = null;
+                if ($decision === 'accept') {
+                    $hour = (int) $now->setTimezone(new \DateTimeZone('Europe/Paris'))->format('G');
+                    $expiresAt = $now->modify(($hour >= 5 && $hour < 22 ? '+5 hours' : '+12 hours'))->format('Y-m-d H:i:s');
+                }
+                $decisionUpdate = $this->pdo->prepare('UPDATE admin_support_requests SET status = ?, decision_at = ?, consent_expires_at = ? WHERE id = ? AND status = \'pending\'');
+                $decisionUpdate->execute([$status, $now->format('Y-m-d H:i:s'), $expiresAt, (int) $supportRequest['id']]);
+                if ($decisionUpdate->rowCount() !== 1) {
+                    $supportRequest = null;
+                    $notice = 'Cette demande a déjà reçu une réponse ou a expiré.';
+                    return $this->page($request, 'admin_support_decision', ['supportRequest' => null, 'decisionToken' => $token, 'notice' => $notice]);
+                }
+                if ($decision === 'accept') {
+                    $expiryParis = (new \DateTimeImmutable($expiresAt, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Paris'))->format('d/m/Y à H\hi');
+                    try {
+                        $this->mailer->sendAdminSupportAccepted($this->administratorEmail(), trim($supportRequest['first_name'].' '.$supportRequest['last_name']), (string) $supportRequest['email'], (string) $supportRequest['reason'], $expiryParis);
+                        $notice = 'Vous avez accepté la demande. L’administrateur a été informé et devra démarrer le contrôle avant son expiration.';
+                    } catch (\Throwable $exception) {
+                        $this->errorReporter->report($exception, $request);
+                        $notice = 'Votre acceptation est enregistrée. L’administrateur n’a pas pu être averti par e-mail ; il verra votre réponse dans son administration.';
+                    }
+                } else {
+                    $notice = 'Vous avez refusé la demande. Aucun accès ne sera accordé.';
+                }
+                if ($decision === 'decline') {
+                    try {
+                        $this->mailer->sendAdminSupportDeclined($this->administratorEmail(), trim($supportRequest['first_name'].' '.$supportRequest['last_name']), (string) $supportRequest['email'], (string) $supportRequest['reason']);
+                    } catch (\Throwable $exception) {
+                        $this->errorReporter->report($exception, $request);
+                    }
+                }
+                $supportRequest['status'] = $status;
+            }
+        }
+
+        return $this->page($request, 'admin_support_decision', ['supportRequest' => $supportRequest, 'notice' => $notice, 'decisionToken' => $token]);
+    }
+
+    #[Route('/administration/controle/demarrer/{requestId}', name: 'admin_support_start', requirements: ['requestId' => '\\d+'], methods: ['POST'])]
+    public function adminSupportStart(int $requestId, Request $request): Response
+    {
+        $admin = $this->requireUser($request);
+        if ($admin instanceof Response) return $admin;
+        if (!$this->isNewsletterAdmin($admin)) return new Response('Page introuvable.', 404);
+        $this->checkCsrf($request);
+        $statement = $this->pdo->prepare("SELECT id FROM admin_support_requests WHERE id = ? AND admin_user_id = ? AND status = 'accepted' AND consent_expires_at > UTC_TIMESTAMP()");
+        $statement->execute([$requestId, (int) $admin['id']]);
+        if (!$statement->fetchColumn()) {
+            $request->getSession()->getFlashBag()->add('admin_support_notice', 'L’autorisation a expiré ou n’est plus disponible.');
+            return $this->redirect('/administration', $request);
+        }
+        $active = $this->pdo->prepare("SELECT id FROM admin_support_requests WHERE admin_user_id = ? AND status = 'active' LIMIT 1");
+        $active->execute([(int) $admin['id']]);
+        if ($active->fetchColumn()) {
+            $request->getSession()->getFlashBag()->add('admin_support_notice', 'Un contrôle est déjà actif dans cette session.');
+            return $this->redirect('/administration', $request);
+        }
+        $start = $this->pdo->prepare("UPDATE admin_support_requests SET status = 'active', started_at = UTC_TIMESTAMP() WHERE id = ? AND admin_user_id = ? AND status = 'accepted' AND consent_expires_at > UTC_TIMESTAMP()");
+        $start->execute([$requestId, (int) $admin['id']]);
+        if ($start->rowCount() !== 1) {
+            $request->getSession()->getFlashBag()->add('admin_support_notice', 'L’autorisation a expiré avant le démarrage du contrôle.');
+            return $this->redirect('/administration', $request);
+        }
+        $request->getSession()->set('admin_support_request_id', $requestId);
+        return $this->redirect('/tableau-de-bord', $request);
+    }
+
+    #[Route('/administration/controle/arreter', name: 'admin_support_stop', methods: ['POST'])]
+    public function adminSupportStop(Request $request): Response
+    {
+        $this->checkCsrf($request);
+        $session = $request->getSession();
+        $requestId = (int) $session->get('admin_support_request_id', 0);
+        $adminId = (int) $session->get('user_id', 0);
+        if ($requestId > 0 && $this->isAdminSupportOwner($requestId, $adminId)) {
+            $this->finishAdminSupport($requestId, 'completed', false, $request);
+        }
+        $session->remove('admin_support_request_id');
+        return $this->redirect('/administration', $request);
+    }
+
+    #[Route('/mon-compte/controle', name: 'account_support_control', methods: ['GET'])]
+    public function accountSupportControl(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $active = $this->activeAdminSupportForUser((int) $user['id'], $request) ?? $this->acceptedAdminSupportForUser((int) $user['id']);
+        return $this->page($request, 'account_support_control', ['user' => $user, 'activeSupportRequest' => $active]);
+    }
+
+    #[Route('/mon-compte/controle/retirer-accord', name: 'account_support_withdraw', methods: ['POST'])]
+    public function accountSupportWithdraw(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        $support = $this->acceptedAdminSupportForUser((int) $user['id']);
+        if ($support) {
+            $this->pdo->prepare("UPDATE admin_support_requests SET status = 'revoked' WHERE id = ? AND user_id = ? AND status = 'accepted'")
+                ->execute([(int) $support['id'], (int) $user['id']]);
+            try {
+                $this->mailer->sendAdminSupportConsentWithdrawn($this->administratorEmail(), trim($user['first_name'].' '.$user['last_name']), (string) $user['email'], (string) $support['reason']);
+            } catch (\Throwable $exception) {
+                $this->errorReporter->report($exception, $request);
+            }
+        }
+        return $this->redirect('/mon-compte', $request);
+    }
+
+    #[Route('/mon-compte/controle/etat', name: 'account_support_status', methods: ['GET'])]
+    public function accountSupportStatus(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $active = $this->activeAdminSupportForUser((int) $user['id'], $request);
+        if (!$active) return $this->json(['active' => false, 'events' => []]);
+        $events = $this->supportEvents((int) $active['id']);
+        return $this->json(['active' => true, 'events' => $events, 'endsAt' => strtotime((string) $active['consent_expires_at'])]);
+    }
+
+    #[Route('/mon-compte/controle/interrompre', name: 'account_support_interrupt', methods: ['POST'])]
+    public function accountSupportInterrupt(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        $active = $this->activeAdminSupportForUser((int) $user['id'], $request);
+        if ($active) {
+            $this->finishAdminSupport((int) $active['id'], 'interrupted', true, $request);
+        }
+        return $this->redirect('/mon-compte', $request);
     }
 
     #[Route('/administration/statistiques', name: 'admin_statistics', methods: ['GET'])]
@@ -522,7 +739,7 @@ final class AppController
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
         $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
-        $userCalendarStats = $this->pdo->query("SELECT u.first_name, u.last_name, u.email, (SELECT COUNT(*) FROM lottery_tickets lt WHERE lt.user_id = u.id) AS lottery_ticket_count, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
+        $userCalendarStats = $this->pdo->query("SELECT u.id AS user_id, u.first_name, u.last_name, u.email, (SELECT COUNT(*) FROM lottery_tickets lt WHERE lt.user_id = u.id) AS lottery_ticket_count, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
 
@@ -2648,6 +2865,17 @@ final class AppController
             $session->migrate(true);
             $id = null;
         }
+        $supportRequestId = filter_var($session->get('admin_support_request_id'), FILTER_VALIDATE_INT);
+        if ($id && $supportRequestId) {
+            $supportQuery = $this->pdo->prepare('SELECT user_id, admin_user_id, status, consent_expires_at FROM admin_support_requests WHERE id = ?');
+            $supportQuery->execute([(int) $supportRequestId]);
+            $support = $supportQuery->fetch();
+            if ($support && (int) $support['admin_user_id'] === (int) $id && $support['status'] === 'active') {
+                if (strtotime((string) $support['consent_expires_at'].' UTC') > time()) return (int) $support['user_id'];
+                $this->finishAdminSupport((int) $supportRequestId, 'expired', false, $request);
+            }
+            $session->remove('admin_support_request_id');
+        }
         if ($id) return (int) $id;
 
         $token = (string) $request->cookies->get(self::REMEMBER_COOKIE, '');
@@ -2662,6 +2890,86 @@ final class AppController
         $session->set('remember_auth_expires_at', (int) $rememberToken['expires_at']);
 
         return (int) $rememberToken['user_id'];
+    }
+
+    private function activeAdminSupportForUser(int $userId, ?Request $request = null): ?array
+    {
+        $statement = $this->pdo->prepare("SELECT r.*, a.first_name AS admin_first_name, a.last_name AS admin_last_name FROM admin_support_requests r JOIN users a ON a.id = r.admin_user_id WHERE r.user_id = ? AND r.status = 'active' ORDER BY r.started_at DESC LIMIT 1");
+        $statement->execute([$userId]);
+        $active = $statement->fetch();
+        if (!$active) return null;
+        if (strtotime((string) $active['consent_expires_at'].' UTC') <= time()) {
+            $this->finishAdminSupport((int) $active['id'], 'expired', false, $request);
+            return null;
+        }
+        return $active;
+    }
+
+    private function acceptedAdminSupportForUser(int $userId): ?array
+    {
+        $statement = $this->pdo->prepare("SELECT r.*, a.first_name AS admin_first_name, a.last_name AS admin_last_name FROM admin_support_requests r JOIN users a ON a.id = r.admin_user_id WHERE r.user_id = ? AND r.status = 'accepted' AND r.consent_expires_at > UTC_TIMESTAMP() ORDER BY r.decision_at DESC LIMIT 1");
+        $statement->execute([$userId]);
+        return $statement->fetch() ?: null;
+    }
+
+    private function supportEvents(int $requestId): array
+    {
+        $statement = $this->pdo->prepare('SELECT id, event_type, route_name, page_label, http_method, response_status, created_at FROM admin_support_events WHERE request_id = ? ORDER BY id ASC');
+        $statement->execute([$requestId]);
+        return $statement->fetchAll();
+    }
+
+    private function isAdminSupportOwner(int $requestId, int $adminId): bool
+    {
+        if ($requestId < 1 || $adminId < 1) return false;
+        $statement = $this->pdo->prepare("SELECT 1 FROM admin_support_requests WHERE id = ? AND admin_user_id = ? AND status = 'active'");
+        $statement->execute([$requestId, $adminId]);
+        return (bool) $statement->fetchColumn();
+    }
+
+    private function finishAdminSupport(int $requestId, string $status, bool $interrupted, ?Request $request = null): void
+    {
+        $statement = $this->pdo->prepare("SELECT r.*, u.first_name, u.last_name, u.email, a.first_name AS admin_first_name, a.last_name AS admin_last_name, a.email AS admin_email FROM admin_support_requests r JOIN users u ON u.id = r.user_id JOIN users a ON a.id = r.admin_user_id WHERE r.id = ? AND r.status = 'active'");
+        $statement->execute([$requestId]);
+        $support = $statement->fetch();
+        if (!$support) return;
+
+        $events = $this->supportEvents($requestId);
+        $summary = 'Aucune page ni action n’a été enregistrée.';
+        if ($events) {
+            try {
+                $summary = $this->openAi->summarizeAdminSupport($events);
+            } catch (\Throwable) {
+                $summary = implode("\n", array_map(static fn (array $event): string => (string) $event['created_at'].' — '.(string) $event['page_label'].' (HTTP '.(int) $event['response_status'].')', $events));
+            }
+        }
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $started = new \DateTimeImmutable((string) $support['started_at'], new \DateTimeZone('UTC'));
+        $durationSeconds = max(0, $now->getTimestamp() - $started->getTimestamp());
+        $duration = sprintf('%d h %02d min', intdiv($durationSeconds, 3600), intdiv($durationSeconds % 3600, 60));
+        $paris = new \DateTimeZone('Europe/Paris');
+        $startedAt = $started->setTimezone($paris)->format('d/m/Y à H\hi');
+        $endedAt = $now->setTimezone($paris)->format('d/m/Y à H\hi');
+        $this->pdo->prepare("UPDATE admin_support_requests SET status = ?, ended_at = ?, summary = ? WHERE id = ? AND status = 'active'")
+            ->execute([$status, $now->format('Y-m-d H:i:s'), $summary, $requestId]);
+
+        try {
+            $this->mailer->sendAdminSupportFinished((string) $support['email'], (string) $support['first_name'], trim($support['admin_first_name'].' '.$support['admin_last_name']), (string) $support['reason'], $startedAt, $endedAt, $duration, $summary, $interrupted);
+        } catch (\Throwable $exception) {
+            if ($request) $this->errorReporter->report($exception, $request);
+        }
+        if ($interrupted) {
+            try {
+                $this->mailer->sendAdminSupportInterrupted((string) $support['admin_email'], trim($support['first_name'].' '.$support['last_name']), (string) $support['email'], $endedAt);
+            } catch (\Throwable $exception) {
+                if ($request) $this->errorReporter->report($exception, $request);
+            }
+        }
+    }
+
+    private function administratorEmail(): string
+    {
+        return strtolower(trim((string) ($_SERVER['NEWSLETTER_ADMIN_EMAIL'] ?? $_ENV['NEWSLETTER_ADMIN_EMAIL'] ?? 'mthuet.pro@gmail.com')));
     }
 
     private function setRememberLogin(Request $request, Response $response, int $userId, bool $remember): void
@@ -2915,6 +3223,14 @@ final class AppController
         }
         $currentUserId = $this->currentUserId($request);
         $loggedIn = $currentUserId !== null;
+        $supportControl = null;
+        $supportSessionId = filter_var($request->getSession()->get('admin_support_request_id'), FILTER_VALIDATE_INT);
+        if ($loggedIn && $supportSessionId) {
+            $supportQuery = $this->pdo->prepare("SELECT r.id, r.user_id, r.admin_user_id, r.reason, r.consent_expires_at, u.first_name AS target_first_name, u.last_name AS target_last_name FROM admin_support_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.user_id = ? AND r.status = 'active'");
+            $supportQuery->execute([(int) $supportSessionId, $currentUserId]);
+            $supportControl = $supportQuery->fetch() ?: null;
+        }
+        $data['supportControl'] = $supportControl;
         $layoutEmail = '';
         $layoutNewsletterSubscribed = false;
         $layoutIsNewsletterAdmin = false;
