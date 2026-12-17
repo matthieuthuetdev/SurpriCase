@@ -11,7 +11,7 @@
         <a class="btn btn-love btn-lg" href="<?= $e($url('/inscription')) ?>">Créer mon calendrier</a>
         <a class="btn btn-outline-love btn-lg" href="<?= $e($url('/comment-ca-marche')) ?>">Découvrir le fonctionnement</a>
       </div>
-      <p class="small text-secondary mt-3 mb-0">La création est disponible dès maintenant. Le paiement en ligne arrivera plus tard ; aucun débit n’est effectué.</p>
+      <p class="small text-secondary mt-3 mb-0">La création est disponible dès maintenant et le paiement en ligne est actif.</p>
     </div>
     <div class="col-lg-5"><div class="intro-grid" aria-label="Aperçu d’un calendrier de l’Avent"><?php foreach ($introDays as $dayNumber): ?><div class="intro-tile <?= $dayNumber === 25 ? 'tile-star' : 'tile-'.(($dayNumber%5)+1) ?>"><?= $dayNumber === 25 ? '★' : $dayNumber ?></div><?php endforeach ?></div></div>
   </div>
