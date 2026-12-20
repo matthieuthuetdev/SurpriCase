@@ -18,7 +18,9 @@ final class ServerErrorSubscriber implements EventSubscriberInterface
     public static function getSubscribedEvents(): array
     {
         return [
-            KernelEvents::EXCEPTION => ['onKernelException', -128],
+            // Capture the original throwable before Symfony's ErrorListener
+            // handles it and stops propagation by setting an error response.
+            KernelEvents::EXCEPTION => ['onKernelException', 128],
             KernelEvents::RESPONSE => ['onKernelResponse', -128],
         ];
     }

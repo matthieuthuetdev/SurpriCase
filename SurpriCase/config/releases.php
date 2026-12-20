@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.23.0',
+    'current' => '1.23.1',
     'releases' => [
+        [
+            'version' => '1.23.1',
+            'date' => '2026-12-20',
+            'summary' => 'Le rapport d’erreur serveur capture désormais l’exception d’origine avant son traitement par Symfony.',
+        ],
         [
             'version' => '1.23.0',
             'date' => '2026-12-20',
