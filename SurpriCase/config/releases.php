@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.22.0',
+    'current' => '1.23.0',
     'releases' => [
+        [
+            'version' => '1.23.0',
+            'date' => '2026-12-20',
+            'summary' => 'Les indices du coffre apparaissent dans le contenu avec une probabilite decroissante de 25 %, 20 %, 15 %, 10 %, puis 1 % apres chaque indice ouvert.',
+        ],
         [
             'version' => '1.22.0',
             'date' => '2026-12-20',

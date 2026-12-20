@@ -39,8 +39,8 @@
 </nav>
 <?php endif ?>
 <main class="container py-5"><?= $body ?>
-<?php if ($loggedIn && empty($chestExcluded) && empty($chestGameClosed)): ?>
-  <div data-chest-clue data-url="<?= $e($url('/coffre/fragment')) ?>" data-token="<?= $e($token) ?>" hidden><button class="chest-paper" type="button" data-chest-paper>Petit papier mystérieux</button><span class="chest-paper-clue" data-chest-paper-clue hidden></span></div>
+<?php if ($loggedIn && empty($chestExcluded) && empty($chestGameClosed) && !empty($showChestClue)): ?>
+  <div data-chest-clue data-url="<?= $e($url('/coffre/fragment')) ?>" data-token="<?= $e($token) ?>" data-clue-token="<?= $e($chestClueToken) ?>" data-chance="<?= (int) $chestClueChance ?>" hidden><button class="chest-paper" type="button" data-chest-paper>Petit papier mystérieux</button><span class="chest-paper-clue" data-chest-paper-clue hidden></span></div>
 <?php endif ?>
 </main>
 <?php if (empty($hideSiteChrome)): ?>

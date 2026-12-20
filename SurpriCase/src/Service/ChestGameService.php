@@ -181,15 +181,24 @@ final class ChestGameService
         }
     }
 
-    public function clue(int $userId): ?string
+    public function clue(int $userId): string
     {
         $this->pdo->prepare('INSERT IGNORE INTO chest_user_attempts (user_id) VALUES (?)')->execute([$userId]);
-        $limited = $this->pdo->prepare('UPDATE chest_user_attempts SET last_clue_at = UTC_TIMESTAMP() WHERE user_id = ? AND (last_clue_at IS NULL OR last_clue_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 SECOND))');
+        $limited = $this->pdo->prepare('UPDATE chest_user_attempts SET clue_count = LEAST(clue_count + 1, 5) WHERE user_id = ?');
         $limited->execute([$userId]);
-        if ($limited->rowCount() !== 1) return null;
         $code = (string) $this->pdo->query('SELECT access_code FROM chest_game_settings WHERE id = 1')->fetchColumn();
         $position = random_int(0, 3);
         return str_repeat('_', $position).$code[$position].str_repeat('_', 3 - $position);
+    }
+
+    public function clueChance(int $userId): int
+    {
+        $this->pdo->prepare('INSERT IGNORE INTO chest_user_attempts (user_id) VALUES (?)')->execute([$userId]);
+        $query = $this->pdo->prepare('SELECT clue_count FROM chest_user_attempts WHERE user_id = ?');
+        $query->execute([$userId]);
+        $openedClues = (int) $query->fetchColumn();
+        $chances = [25, 20, 15, 10, 1];
+        return $chances[min($openedClues, count($chances) - 1)];
     }
 
     private function expireAttempt(int $userId): void

@@ -81,8 +81,13 @@ final class AppController
         if ($this->chestGame->isExcluded((string) $user['email']) || $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn()) {
             return $this->json(['error' => 'Le coffre n’est plus disponible.'], 410);
         }
+        $clueToken = (string) $request->request->get('clue_token', '');
+        $storedClueToken = (string) $request->getSession()->get('chest_clue_nonce', '');
+        $request->getSession()->remove('chest_clue_nonce');
+        if ($clueToken === '' || $storedClueToken === '' || !hash_equals($storedClueToken, hash('sha256', $clueToken))) {
+            return $this->json(['error' => 'Ce papier n’est plus disponible.'], 403);
+        }
         $fragment = $this->chestGame->clue((int) $user['id']);
-        if ($fragment === null) return $this->json(['error' => 'Attendez quelques secondes avant de déplier un autre papier.'], 429);
         return $this->json(['fragment' => $fragment]);
     }
 
@@ -3336,6 +3341,21 @@ final class AppController
         }
         $data['chestExcluded'] = $layoutEmail !== '' && $this->chestGame->isExcluded($layoutEmail);
         $data['chestGameClosed'] = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
+        $data['showChestClue'] = false;
+        $data['chestClueToken'] = '';
+        $data['chestClueChance'] = 0;
+        if ($loggedIn && empty($data['chestExcluded']) && empty($data['chestGameClosed'])) {
+            $data['chestClueChance'] = $this->chestGame->clueChance($currentUserId);
+            $data['showChestClue'] = random_int(1, 100) <= $data['chestClueChance'];
+            if ($data['showChestClue']) {
+                $data['chestClueToken'] = bin2hex(random_bytes(32));
+                $request->getSession()->set('chest_clue_nonce', hash('sha256', $data['chestClueToken']));
+            } else {
+                $request->getSession()->remove('chest_clue_nonce');
+            }
+        } else {
+            $request->getSession()->remove('chest_clue_nonce');
+        }
         $basePath = rtrim($request->getBasePath(), '/');
         $url = static fn (string $path): string => $basePath.'/'.ltrim($path, '/');
         $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

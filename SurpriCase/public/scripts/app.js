@@ -153,7 +153,7 @@ document.addEventListener('click', async (event) => {
   }
 
   const clueRoot = document.querySelector('[data-chest-clue]');
-  if (!clueRoot || Math.random() >= 0.10) return;
+  if (!clueRoot) return;
   const paper = clueRoot.querySelector('[data-chest-paper]');
   if (!paper) return;
   const candidates = [...document.querySelectorAll('main p, main h1, main h2, main h3, main li, main .card-title')]
@@ -164,7 +164,7 @@ document.addEventListener('click', async (event) => {
   paper.addEventListener('click', async () => {
     paper.disabled = true;
     try {
-      const response = await fetch(clueRoot.dataset.url, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'}, body:new URLSearchParams({_token:clueRoot.dataset.token})});
+      const response = await fetch(clueRoot.dataset.url, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'}, body:new URLSearchParams({_token:clueRoot.dataset.token,clue_token:clueRoot.dataset.clueToken})});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Papier indisponible');
       paper.hidden = true;

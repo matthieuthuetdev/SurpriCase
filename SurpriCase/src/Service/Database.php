@@ -115,7 +115,7 @@ final class Database
                 failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
                 locked_until DATETIME NULL,
                 solved_at DATETIME NULL,
-                last_clue_at DATETIME NULL,
+                clue_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 CONSTRAINT fk_chest_attempt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
@@ -661,7 +661,7 @@ final class Database
         $this->ensureColumn('payments', 'promotion_code', 'VARCHAR(100) NULL');
         $this->ensureColumn('lottery_drops', 'requires_hold', 'TINYINT(1) NOT NULL DEFAULT 0');
         $this->ensureColumn('lottery_tickets', 'source', "VARCHAR(24) NOT NULL DEFAULT 'lottery'");
-        $this->ensureColumn('chest_user_attempts', 'last_clue_at', 'DATETIME NULL');
+        $this->ensureColumn('chest_user_attempts', 'clue_count', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0');
         $this->ensureColumn('chest_game_settings', 'is_closed', 'TINYINT(1) NOT NULL DEFAULT 0');
         $this->pdo->exec("UPDATE lottery_tickets lt JOIN users u ON u.id = lt.user_id SET lt.source = 'owner_excluded' WHERE LOWER(u.email) IN ('mthuet.pro@gmail.com', 'mattmatt.thuet@gmail.com') AND lt.source IN ('lottery','chest_bonus')");
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
