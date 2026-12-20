@@ -96,7 +96,28 @@ final class Database
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS lottery_settings (
                 id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
-                starts_at DATETIME NOT NULL
+                starts_at DATETIME NOT NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS chest_game_settings (
+                id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+                access_code CHAR(4) CHARACTER SET ascii NOT NULL,
+                winner_user_id INT UNSIGNED NULL,
+                winner_at DATETIME NULL,
+                winner_bonus_entries TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                is_closed TINYINT(1) NOT NULL DEFAULT 0,
+                CONSTRAINT fk_chest_winner FOREIGN KEY (winner_user_id) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS chest_user_attempts (
+                user_id INT UNSIGNED NOT NULL PRIMARY KEY,
+                attempt_started_at DATETIME NULL,
+                attempt_expires_at DATETIME NULL,
+                failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                locked_until DATETIME NULL,
+                solved_at DATETIME NULL,
+                last_clue_at DATETIME NULL,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                CONSTRAINT fk_chest_attempt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS lottery_user_schedules (
                 user_id INT UNSIGNED NOT NULL PRIMARY KEY,
@@ -110,6 +131,7 @@ final class Database
                 user_id INT UNSIGNED NOT NULL,
                 drop_id BIGINT UNSIGNED NOT NULL UNIQUE,
                 ticket_code CHAR(32) CHARACTER SET ascii NOT NULL UNIQUE,
+                source VARCHAR(24) NOT NULL DEFAULT 'lottery',
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_lottery_tickets_user (user_id, created_at),
                 CONSTRAINT fk_lottery_ticket_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -631,8 +653,17 @@ final class Database
         $startAt = $startDate->setTime(22, 25)->format('Y-m-d H:i:s');
         $this->pdo->prepare('INSERT IGNORE INTO lottery_settings (id, starts_at) VALUES (1, ?)')->execute([$startAt]);
 
+        $this->ensureColumn('lottery_settings', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
+        $this->pdo->exec('UPDATE lottery_settings SET is_active = 0 WHERE id = 1');
+        $this->pdo->prepare('INSERT IGNORE INTO chest_game_settings (id, access_code) VALUES (1, ?)')
+            ->execute([sprintf('%04d', random_int(0, 9999))]);
+
         $this->ensureColumn('payments', 'promotion_code', 'VARCHAR(100) NULL');
         $this->ensureColumn('lottery_drops', 'requires_hold', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('lottery_tickets', 'source', "VARCHAR(24) NOT NULL DEFAULT 'lottery'");
+        $this->ensureColumn('chest_user_attempts', 'last_clue_at', 'DATETIME NULL');
+        $this->ensureColumn('chest_game_settings', 'is_closed', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->pdo->exec("UPDATE lottery_tickets lt JOIN users u ON u.id = lt.user_id SET lt.source = 'owner_excluded' WHERE LOWER(u.email) IN ('mthuet.pro@gmail.com', 'mattmatt.thuet@gmail.com') AND lt.source IN ('lottery','chest_bonus')");
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
         $this->ensureColumn('payments', 'promo_code_redemption_id', 'BIGINT UNSIGNED NULL');
         $this->ensureColumn('payments', 'discount_cents', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');

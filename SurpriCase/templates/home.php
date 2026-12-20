@@ -17,6 +17,19 @@
   </div>
 </section>
 
+<div class="alert alert-info mt-4 mb-0" role="status"><strong>Le jeu des tickets de loterie est terminé.</strong> Merci à toutes les personnes qui ont participé !</div>
+
+<section class="chest-card mt-4" id="coffre" data-chest data-start-url="<?= $e($url('/coffre/tenter')) ?>" data-submit-url="<?= $e($url('/coffre/verifier')) ?>" data-token="<?= $e($token) ?>" data-logged-in="<?= !empty($chestState['isLoggedIn']) ? '1' : '0' ?>" data-excluded="<?= !empty($chestState['excluded']) ? '1' : '0' ?>" data-closed="<?= !empty($chestState['closed']) ? '1' : '0' ?>" data-failed="<?= (int) ($chestState['failedAttempts'] ?? 0) ?>" data-attempt-seconds="<?= (int) ($chestState['attemptSeconds'] ?? 0) ?>" data-lock-seconds="<?= (int) ($chestState['lockSeconds'] ?? 0) ?>" data-solved="<?= !empty($chestState['solved']) ? '1' : '0' ?>">
+  <div class="chest-illustration" aria-hidden="true"><div class="chest-lid"></div><div class="chest-body"><span class="chest-lock"></span></div><span class="chest-glow"></span></div>
+  <div class="chest-content"><p class="eyebrow">Nouvelle énigme</p><h2 class="h3">Un coffre mystérieux est apparu</h2><p class="text-secondary">Des petits papiers peuvent apparaître au fil de votre visite. Ouvrez-les pour découvrir un fragment du code, puis tentez votre chance avant les autres.</p>
+    <?php if (!empty($chestState['closed']) && empty($chestState['excluded'])): ?><p class="alert alert-secondary mb-0">Le coffre a déjà été ouvert. Merci d’avoir participé !</p>
+    <?php elseif (!empty($chestState['solved'])): ?><p class="alert alert-info mb-0"><?= !empty($chestState['excluded']) ? 'Code reconnu. Ce compte ne participe pas au tirage ; le coffre reste disponible pour les autres.' : 'Vous avez déjà tenté ce coffre.' ?></p>
+    <?php elseif (!empty($chestState['lockSeconds'])): ?><p class="alert alert-warning mb-0" data-chest-lock>Le coffre est verrouillé pour ce compte pendant <strong data-chest-lock-time></strong>.</p>
+    <?php elseif (empty($chestState['isLoggedIn'])): ?><a class="btn btn-love btn-lg" href="<?= $e($url('/connexion')) ?>">Connectez-vous pour tenter d’ouvrir le coffre</a>
+    <?php else: ?><button class="btn btn-love btn-lg" type="button" data-chest-start <?= !empty($chestState['attemptSeconds']) ? 'hidden' : '' ?>>Tenter d’ouvrir le coffre</button><div class="mt-3" data-chest-form-wrap <?= empty($chestState['attemptSeconds']) ? 'hidden' : '' ?>><p class="mb-2">Il vous reste <strong data-chest-timer><?= (int) ($chestState['attemptSeconds'] ?? 30) ?></strong> secondes pour saisir le code.</p><form class="d-flex flex-wrap gap-2" data-chest-form><label class="visually-hidden" for="chest-code">Code à quatre chiffres</label><input class="form-control chest-code-input" id="chest-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="Code à 4 chiffres" required><button class="btn btn-love" type="submit">Ouvrir</button></form></div><p class="small text-danger mt-2 mb-0" data-chest-message aria-live="polite"></p><?php endif ?>
+  </div>
+</section>
+
 <section class="mt-5" aria-labelledby="concept-title">
   <div class="text-center mx-auto mb-4" style="max-width:720px"><p class="eyebrow">Le concept</p><h2 class="h2" id="concept-title">Un cadeau personnel, préparé à votre rythme</h2><p class="text-secondary">Au lieu d’un cadeau à ouvrir d’un seul coup, votre proche découvre une attention à la fois. Vous préparez les cases, et le calendrier les dévoile au fil du mois de décembre.</p></div>
   <div class="row g-3">

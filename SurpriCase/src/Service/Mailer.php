@@ -245,9 +245,10 @@ final class Mailer
 
         $discountCents = (int) ($order['discount_cents'] ?? 0);
         $promotionCode = trim((string) ($order['promotion_code'] ?? ''));
+        $isOwnerComplimentary = $promotionCode === 'OWNER-COMPLIMENTARY';
         if ($discountCents > 0) {
             $discount = number_format($discountCents / 100, 2, ',', ' ');
-            $label = $promotionCode !== '' ? 'Code promotionnel '.$promotionCode : 'Réduction promotionnelle';
+            $label = $isOwnerComplimentary ? 'Commande prise en charge par SurpriCase' : ($promotionCode !== '' ? 'Code promotionnel '.$promotionCode : 'Réduction promotionnelle');
             $rows .= '<tr><td style="padding:8px 0;border-bottom:1px solid #eee">'.$escape($label).'</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right">−'.$discount.'&nbsp;€</td></tr>';
             $textRows[] = '- '.$label.' : −'.$discount.' €';
         }
@@ -258,6 +259,7 @@ final class Mailer
                 : ($testMode
                     ? 'Le paiement de test a été confirmé par Stripe. Aucun argent réel ne sera prélevé. En mode de paiement réel, votre facture sera envoyée par e-mail dans les 24 à 48 heures suivant la confirmation.'
                     : 'Votre paiement a été confirmé par Stripe. Votre facture sera envoyée par e-mail dans les 24 à 48 heures.');
+            if ($complimentary && $isOwnerComplimentary) $message = "Cette commande a \u{00E9}t\u{00E9} prise en charge par SurpriCase. Aucun d\u{00E9}bit Stripe n'a \u{00E9}t\u{00E9} effectu\u{00E9}.";
             $confirmation = $complimentary ? 'Votre commande SurpriCase est validée.' : 'Votre paiement pour la commande '.$safeReference.' est confirmé.';
             $bodyText = "Bonjour $firstName,\n\n$confirmation\n\n".implode("\n", $textRows)."\nTotal : $amount €\n\n$message\n\nVous pouvez retrouver vos calendriers dans votre compte SurpriCase.\n\nÀ bientôt,\nL’équipe SurpriCase";
             $action = '<p style="text-align:center;margin:26px 0"><a href="'.$safePaymentUrl.'" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#9e3447;color:#fff;text-decoration:none;font-weight:700">Accéder à mes calendriers</a></p>';

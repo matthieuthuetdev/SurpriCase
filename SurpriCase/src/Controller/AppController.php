@@ -14,6 +14,7 @@ use App\Service\PromoCodeService;
 use App\Service\ScheduledInvitationService;
 use App\Service\StripePaymentService;
 use App\Service\SiteMaintenanceService;
+use App\Service\ChestGameService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -34,7 +35,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private SiteMaintenanceService $siteMaintenance, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private SiteMaintenanceService $siteMaintenance, private ChestGameService $chestGame, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -42,15 +43,63 @@ final class AppController
     #[Route('/', name: 'home')]
     public function home(Request $request): Response
     {
-        return $this->page($request, 'home');
+        $user = null;
+        if ($userId = $this->currentUserId($request)) {
+            $query = $this->pdo->prepare('SELECT id, email FROM users WHERE id = ?');
+            $query->execute([$userId]);
+            $user = $query->fetch() ?: null;
+        }
+
+        return $this->page($request, 'home', ['chestState' => $this->chestGame->state($user)]);
+    }
+
+    #[Route('/coffre/tenter', name: 'chest_begin', methods: ['POST'])]
+    public function chestBegin(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        return $this->json($this->chestGame->begin((int) $user['id'], (string) $user['email']));
+    }
+
+    #[Route('/coffre/verifier', name: 'chest_submit', methods: ['POST'])]
+    public function chestSubmit(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        $code = trim((string) $request->request->get('code', ''));
+        return $this->json($this->chestGame->submit((int) $user['id'], (string) $user['email'], $code));
+    }
+
+    #[Route('/coffre/fragment', name: 'chest_fragment', methods: ['POST'])]
+    public function chestFragment(Request $request): Response
+    {
+        $user = $this->requireUser($request);
+        if ($user instanceof Response) return $user;
+        $this->checkCsrf($request);
+        if ($this->chestGame->isExcluded((string) $user['email']) || $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn()) {
+            return $this->json(['error' => 'Le coffre n’est plus disponible.'], 410);
+        }
+        $fragment = $this->chestGame->clue((int) $user['id']);
+        if ($fragment === null) return $this->json(['error' => 'Attendez quelques secondes avant de déplier un autre papier.'], 429);
+        return $this->json(['fragment' => $fragment]);
     }
 
     #[Route('/loterie/boite', name: 'lottery_box_status', methods: ['GET'])]
     public function lotteryBoxStatus(Request $request): Response
     {
+        if (!(bool) $this->pdo->query('SELECT is_active FROM lottery_settings WHERE id = 1')->fetchColumn()) {
+            return $this->json(['authenticated' => false, 'tickets' => 0, 'pending' => null, 'nextAt' => null, 'closed' => true]);
+        }
         $userId = $this->currentUserId($request);
         if (!$userId) {
             return $this->json(['authenticated' => false, 'tickets' => 0, 'pending' => null, 'nextAt' => null]);
+        }
+        $emailQuery = $this->pdo->prepare('SELECT email FROM users WHERE id = ?');
+        $emailQuery->execute([$userId]);
+        if ($this->chestGame->isExcluded((string) $emailQuery->fetchColumn())) {
+            return $this->json(['authenticated' => true, 'tickets' => 0, 'pending' => null, 'nextAt' => null, 'closed' => true]);
         }
 
         $visitToken = strtolower(trim((string) $request->query->get('visit', '')));
@@ -60,7 +109,7 @@ final class AppController
         try {
             $this->pdo->prepare('SELECT id FROM users WHERE id = ? FOR UPDATE')->execute([$userId]);
 
-            $ticketQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
+            $ticketQuery = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source = 'lottery'");
             $ticketQuery->execute([$userId]);
             $ticketCount = (int) $ticketQuery->fetchColumn();
             $chanceByTicketCount = [25, 20, 15, 10, 1, 0];
@@ -109,8 +158,12 @@ final class AppController
     #[Route('/loterie/boite/{id}/recuperer', name: 'lottery_box_claim', requirements: ['id' => '\\d+'], methods: ['POST'])]
     public function claimLotteryBox(Request $request, int $id): Response
     {
+        if (!(bool) $this->pdo->query('SELECT is_active FROM lottery_settings WHERE id = 1')->fetchColumn()) {
+            return $this->json(['success' => false, 'message' => 'La collecte des tickets de loterie est terminée.'], 410);
+        }
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
+        if ($this->chestGame->isExcluded((string) $user['email'])) return $this->json(['success' => false, 'message' => 'Ce compte ne participe pas au jeu.'], 403);
         $this->checkCsrf($request);
 
         try {
@@ -122,7 +175,7 @@ final class AppController
                 $this->pdo->rollBack();
                 return $this->json(['success' => false, 'message' => 'Cette boite nest plus disponible.'], 404);
             }
-            $countQuery = $this->pdo->prepare('SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ?');
+            $countQuery = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source = 'lottery'");
             $countQuery->execute([(int) $user['id']]);
             $ticketCount = (int) $countQuery->fetchColumn();
             if ($ticketCount >= 5) {
@@ -739,7 +792,7 @@ final class AppController
             'active_subscriber_count' => (int) $this->pdo->query('SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1')->fetchColumn(),
         ];
         $planStats = $this->pdo->query("SELECT c.plan, COUNT(*) AS calendar_count FROM calendars c JOIN order_items oi ON oi.id = c.order_item_id JOIN orders o ON o.id = oi.order_id WHERE o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE (p.order_id = o.id OR pa.order_id = o.id) AND p.provider IN ('stripe_test','promo_free') AND p.status = 'succeeded') GROUP BY c.plan ORDER BY c.plan")->fetchAll();
-        $userCalendarStats = $this->pdo->query("SELECT u.id AS user_id, u.first_name, u.last_name, u.email, (SELECT COUNT(*) FROM lottery_tickets lt WHERE lt.user_id = u.id) AS lottery_ticket_count, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
+        $userCalendarStats = $this->pdo->query("SELECT u.id AS user_id, u.first_name, u.last_name, u.email, (SELECT COUNT(*) FROM lottery_tickets lt WHERE lt.user_id = u.id AND lt.source = 'lottery') AS lottery_ticket_count, (SELECT COUNT(*) FROM lottery_tickets cb WHERE cb.user_id = u.id AND cb.source = 'chest_bonus') AS lottery_bonus_count, COUNT(DISTINCT c.id) AS total_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status NOT IN ('paid','cancelled','refunded') AND o.status NOT IN ('cancelled','refunded') THEN c.id END) AS pending_calendar_count, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL AND o.payment_status = 'paid' AND o.status NOT IN ('cancelled','refunded') AND EXISTS (SELECT 1 FROM payments p LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND (p.order_id = o.id OR pa.order_id = o.id)) THEN c.id END) AS paid_calendar_count FROM users u LEFT JOIN calendars c ON c.user_id = u.id LEFT JOIN order_items oi ON oi.id = c.order_item_id LEFT JOIN orders o ON o.id = oi.order_id AND o.user_id = u.id GROUP BY u.id, u.first_name, u.last_name, u.email ORDER BY u.last_name, u.first_name, u.email")->fetchAll();
         $aiUsage = $this->pdo->query("SELECT t.created_at, t.calendar_id, t.feature, t.model, t.input_tokens, t.output_tokens, t.estimated_cost_usd_micros, u.email FROM ai_credit_transactions t JOIN users u ON u.id = t.user_id WHERE t.event_type = 'usage_detail' ORDER BY t.id DESC LIMIT 30")->fetchAll();
         $aiCostEstimateUsdMicros = (int) $this->pdo->query("SELECT COALESCE(SUM(estimated_cost_usd_micros),0) FROM ai_credit_transactions WHERE event_type = 'usage_detail'")->fetchColumn();
 
@@ -753,7 +806,7 @@ final class AppController
         if ($user instanceof Response) return $user;
         if (!$this->isNewsletterAdmin($user)) return new Response('Page introuvable.', 404);
 
-        $paymentRows = $this->pdo->query("SELECT p.id AS payment_id, o.id AS order_id, p.provider, p.status AS payment_attempt_status, COALESCE(pa.amount_cents, p.amount_cents, o.total_cents) AS amount_cents, COALESCE(p.currency, o.currency) AS currency, p.failure_code, COALESCE(p.created_at, o.created_at) AS payment_created_at, p.paid_at, o.user_id, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, u.first_name AS account_first_name, u.last_name AS account_last_name, u.email AS account_email, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM orders o JOIN users u ON u.id = o.user_id LEFT JOIN payments p ON p.order_id = o.id OR p.id IN (SELECT payment_id FROM payment_order_allocations WHERE order_id = o.id) LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id AND pa.order_id = o.id ORDER BY u.last_name, u.first_name, u.email, o.created_at DESC, p.id DESC")->fetchAll();
+        $paymentRows = $this->pdo->query("SELECT p.id AS payment_id, o.id AS order_id, p.provider, p.status AS payment_attempt_status, COALESCE(pa.amount_cents, p.amount_cents, o.total_cents) AS amount_cents, COALESCE(p.currency, o.currency) AS currency, p.failure_code, p.promotion_code, COALESCE(p.created_at, o.created_at) AS payment_created_at, p.paid_at, o.user_id, o.order_reference, o.payment_status, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.total_cents, u.first_name AS account_first_name, u.last_name AS account_last_name, u.email AS account_email, (SELECT pn.status FROM payment_notifications pn WHERE pn.payment_id = p.id AND pn.outcome = 'succeeded') AS success_email_status, (SELECT i.status FROM invoices i WHERE i.order_id = o.id ORDER BY i.id DESC LIMIT 1) AS invoice_status FROM orders o JOIN users u ON u.id = o.user_id LEFT JOIN payments p ON p.order_id = o.id OR p.id IN (SELECT payment_id FROM payment_order_allocations WHERE order_id = o.id) LEFT JOIN payment_order_allocations pa ON pa.payment_id = p.id AND pa.order_id = o.id ORDER BY u.last_name, u.first_name, u.email, o.created_at DESC, p.id DESC")->fetchAll();
 
         $paymentUsers = [];
         foreach ($paymentRows as $payment) {
@@ -1495,6 +1548,7 @@ final class AppController
         $orderIds = array_map(static fn (array $order): int => (int) $order['id'], $orders);
         $totalCents = array_sum(array_map(static fn(array $order): int => (int) $order['total_cents'], $orders));
         $betaBlocked = $this->stripePayments->mode() === 'test' && !$this->isPaymentBetaTester((int) $user['id']);
+        if ($this->isOwnerAccount($user)) $betaBlocked = false;
         $billing = [
             'buyer_type' => ($user['billing_type'] ?? 'individual') === 'business' ? 'company' : 'individual',
             'buyer_company_name' => (string) ($user['billing_company_name'] ?? ''), 'buyer_siren' => (string) ($user['billing_siren'] ?? ''),
@@ -1510,6 +1564,19 @@ final class AppController
         $promoQuote = null;
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
+            if ($this->isOwnerAccount($user) && $request->request->get('action') === 'pay') {
+                $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                try {
+                    $this->stripePayments->expireSessionsBeforeOwnerComp((int) $user['id'], $orderIds, $baseUrl);
+                    $this->stripePayments->completeOwnerComplimentaryOrders((int) $user['id'], $orderIds, $billing, $baseUrl);
+                    $session->remove($promoSessionKey);
+                    return $this->redirect('/commandes/'.(int) $orders[0]['id'].'/retour?gratuit=1', $request);
+                } catch (\Throwable $exception) {
+                    if (!($exception instanceof PaymentInProgressException)) $this->errorReporter->report($exception, $request);
+                    $request->getSession()->getFlashBag()->add('payment_error', $exception->getMessage());
+                    return $this->redirect('/commandes/regler-solde', $request);
+                }
+            }
             foreach ($billing as $field => $default) $billing[$field] = trim((string) $request->request->get($field, $default));
             $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual','company'], true) ? $billing['buyer_type'] : 'individual';
             $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
@@ -1590,7 +1657,7 @@ final class AppController
             'paymentError' => $paymentError, 'paymentsConfigured' => $this->stripePayments->configured(),
             'paymentMode' => $this->stripePayments->mode(), 'betaAccessBlocked' => $betaBlocked,
             'promoCode' => $promoCode, 'promoQuote' => $promoQuote, 'discountedTotalCents' => max(0, $totalCents - $discountCents),
-            'promoFree' => $promoFree,
+            'promoFree' => $promoFree, 'ownerComplimentary' => $this->isOwnerAccount($user),
         ]);
     }
 
@@ -1620,6 +1687,7 @@ final class AppController
         $paymentMode = $this->stripePayments->mode();
         $betaTester = $this->isPaymentBetaTester((int) $user['id']);
         $betaAccessBlocked = $paymentMode === 'test' && !$betaTester;
+        if ($this->isOwnerAccount($user)) $betaAccessBlocked = false;
         $paymentError = $request->getSession()->getFlashBag()->get('payment_error')[0] ?? null;
         $billing = [
             'buyer_type' => in_array(($order['buyer_type'] ?? ''), ['business','company'], true) ? 'company' : 'individual',
@@ -1636,6 +1704,19 @@ final class AppController
 
         if ($request->isMethod('POST')) {
             $this->checkCsrf($request);
+            if ($this->isOwnerAccount($user) && $request->request->get('action') === 'pay') {
+                $baseUrl = $request->getSchemeAndHttpHost().rtrim($request->getBasePath(), '/');
+                try {
+                    $this->stripePayments->expireSessionsBeforeOwnerComp((int) $user['id'], [$orderId], $baseUrl);
+                    $this->stripePayments->completeOwnerComplimentaryOrders((int) $user['id'], [$orderId], $billing, $baseUrl);
+                    $session->remove($promoSessionKey);
+                    return $this->redirect('/commandes/'.$orderId.'/retour?gratuit=1', $request);
+                } catch (\Throwable $exception) {
+                    if (!($exception instanceof PaymentInProgressException)) $this->errorReporter->report($exception, $request);
+                    $request->getSession()->getFlashBag()->add('payment_error', $exception->getMessage());
+                    return $this->redirect('/commandes/'.$orderId.'/paiement', $request);
+                }
+            }
             foreach ($billing as $field => $default) $billing[$field] = trim((string) $request->request->get($field, $default));
             $billing['buyer_type'] = in_array($billing['buyer_type'], ['individual','company'], true) ? $billing['buyer_type'] : 'individual';
             $billing['buyer_country_code'] = strtoupper($billing['buyer_country_code']);
@@ -1729,7 +1810,7 @@ final class AppController
             'paymentError' => $paymentError, 'billing' => $billing, 'promoCode' => $promoCode, 'promoQuote' => $promoQuote,
             'otherUnpaidOrderCount' => $otherUnpaidOrderCount,
             'discountedTotalCents' => max(0, (int) $order['total_cents'] - $discountCents),
-            'promoFree' => $promoFree,
+            'promoFree' => $promoFree, 'ownerComplimentary' => $this->isOwnerAccount($user),
         ]);
     }
 
@@ -1748,9 +1829,12 @@ final class AppController
         $sessionId = trim((string) $request->query->get('session_id', ''));
         $paymentOrderCount = 1;
         $paymentAmountCents = (int) $order['total_cents'];
-        $freePayment = $this->pdo->prepare("SELECT p.id FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id = ? OR a.order_id = ?) AND p.provider = 'promo_free' AND p.status = 'succeeded' ORDER BY p.id DESC LIMIT 1");
+        $ownerComplimentary = false;
+        $freePayment = $this->pdo->prepare("SELECT p.id, p.promotion_code FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id = ? OR a.order_id = ?) AND p.provider = 'promo_free' AND p.status = 'succeeded' ORDER BY p.id DESC LIMIT 1");
         $freePayment->execute([$orderId, $orderId]);
-        if ($freePaymentId = $freePayment->fetchColumn()) {
+        if ($freePaymentRow = $freePayment->fetch()) {
+            $freePaymentId = (int) $freePaymentRow['id'];
+            $ownerComplimentary = ($freePaymentRow['promotion_code'] ?? '') === 'OWNER-COMPLIMENTARY';
             $paymentAmountCents = 0;
             $freeCount = $this->pdo->prepare('SELECT COUNT(*) FROM payment_order_allocations WHERE payment_id = ?');
             $freeCount->execute([(int) $freePaymentId]);
@@ -1775,7 +1859,7 @@ final class AppController
             }
         }
 
-        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'paymentOrderCount' => $paymentOrderCount, 'paymentAmountCents' => $paymentAmountCents, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
+        return $this->page($request, 'payment_return', ['user' => $user, 'order' => $order, 'orderId' => $orderId, 'paymentOrderCount' => $paymentOrderCount, 'paymentAmountCents' => $paymentAmountCents, 'ownerComplimentary' => $ownerComplimentary, 'cancelled' => $request->query->getBoolean('annule'), 'paymentMode' => $this->stripePayments->mode()]);
     }
 
     #[Route('/stripe/webhook', name: 'stripe_webhook', methods: ['GET', 'POST'])]
@@ -3131,6 +3215,11 @@ final class AppController
         return strtolower((string) $user['email']) === $adminEmail;
     }
 
+    private function isOwnerAccount(array $user): bool
+    {
+        return in_array(strtolower(trim((string) ($user['email'] ?? ''))), ['mthuet.pro@gmail.com', 'mattmatt.thuet@gmail.com'], true);
+    }
+
     private function isPaymentBetaTester(int $userId): bool
     {
         $statement = $this->pdo->prepare("SELECT 1 FROM payment_beta_testers WHERE user_id = ? AND status = 'accepted' LIMIT 1");
@@ -3245,6 +3334,8 @@ final class AppController
                 $layoutNewsletterSubscribed = (bool) $statement->fetchColumn();
             }
         }
+        $data['chestExcluded'] = $layoutEmail !== '' && $this->chestGame->isExcluded($layoutEmail);
+        $data['chestGameClosed'] = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
         $basePath = rtrim($request->getBasePath(), '/');
         $url = static fn (string $path): string => $basePath.'/'.ltrim($path, '/');
         $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

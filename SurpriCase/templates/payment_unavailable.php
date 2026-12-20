@@ -8,11 +8,11 @@
 <?php endif ?><section class="form-card mb-4"><h2 class="h5">Offres sélectionnées</h2><div class="payment-order-summary">
     <?php foreach ($summaryItems as $item): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom"><span><?= $e($item['description']) ?> · <?= (int) $item['quantity'] ?> calendrier(s)</span><strong><?= number_format(((int) $item['total_cents']) / 100, 2, ',', ' ') ?> €</strong></div><?php endforeach ?>
     <?php if (!empty($promoQuote)): ?><div class="d-flex justify-content-between gap-3 py-2 border-bottom text-success"><span>Code <?= $e($promoQuote['code']) ?> (<?= (int) $promoQuote['discount_percent'] ?> %)</span><strong>&minus;<?= number_format(((int) $promoQuote['discount_cents']) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div><?php endif ?>
-    <div class="d-flex justify-content-between gap-3 pt-3"><strong>Total &agrave; payer</strong><strong><?= number_format(((int) ($discountedTotalCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div>
+    <div class="d-flex justify-content-between gap-3 pt-3"><strong><?= !empty($ownerComplimentary) ? 'Total pris en charge' : 'Total &agrave; payer' ?></strong><strong><?= number_format(!empty($ownerComplimentary) ? 0 : ((int) ($discountedTotalCents ?? $order['total_cents'])) / 100, 2, ',', ' ') ?>&nbsp;&euro;</strong></div>
   </div></section>
   <form class="form-card" method="post" action="<?= $e($url('/commandes/'.(int) $order['id'].'/paiement')) ?>">
     <input type="hidden" name="_token" value="<?= $e($token) ?>">
-    <h2 class="h5">Informations de facturation</h2><p class="text-secondary">Vérifiez ces informations avant de poursuivre vers Stripe. Elles serviront à préparer votre facture.</p>
+    <?php if (!empty($ownerComplimentary)): ?><div class="alert alert-success"><strong>Commande prise en charge.</strong> Cette commande est offerte sur ce compte. Aucun renseignement de facturation ni paiement ne sont n&eacute;cessaires.</div><div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4"><a class="btn btn-outline-love" href="<?= $e($url('/tableau-de-bord')) ?>">Retour &agrave; mes calendriers</a><button class="btn btn-love btn-lg" type="submit" name="action" value="pay">Valider mes calendriers offerts</button></div><?php else: ?><h2 class="h5">Informations de facturation</h2><p class="text-secondary">Vérifiez ces informations avant de poursuivre vers Stripe. Elles serviront à préparer votre facture.</p>
     <div class="row g-3">
       <div class="col-md-6"><label class="form-label">Nom</label><input class="form-control" value="<?= $e($order['buyer_first_name'].' '.$order['buyer_last_name']) ?>" readonly></div>
       <div class="col-md-6"><label class="form-label">Adresse e-mail</label><input class="form-control" value="<?= $e($order['buyer_email']) ?>" readonly></div>
@@ -39,7 +39,7 @@
       <?php else: ?><button class="btn btn-love btn-lg" type="button" disabled>Paiement temporairement indisponible</button><?php endif ?>
     </div>
     <?php if (empty($paymentsConfigured) && empty($betaAccessBlocked)): ?><p class="small text-secondary mt-3 mb-0">Le paiement Stripe n’est pas encore configuré. Votre commande reste enregistrée et aucun débit ne sera effectué.</p><?php endif ?>
-  </form>
+  <?php endif ?></form>
 </div></div>
 <script>
 (()=>{const type=document.querySelector('#buyer-type');const fields=document.querySelectorAll('[data-company-field]');const update=()=>fields.forEach(field=>{field.hidden=type.value!=='company';const input=field.querySelector('input');if(input)input.required=type.value==='company'&&input.id==='buyer-company';});type?.addEventListener('change',update);update();})();

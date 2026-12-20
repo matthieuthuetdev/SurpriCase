@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.21.1',
+    'current' => '1.22.0',
     'releases' => [
+        [
+            'version' => '1.22.0',
+            'date' => '2026-12-20',
+            'summary' => 'Arret du jeu des tickets et coffre partage avec tentatives limitees, chances de tirage doublees et comptes proprietaire exclus. Calendriers offerts pour les deux comptes Matthieu.',
+        ],
         [
             'version' => '1.21.1',
             'date' => '2026-12-11',

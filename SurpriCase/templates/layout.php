@@ -10,7 +10,7 @@
   <link href="<?= $e($url('/styles/shop.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/recipient.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/orders.css')) ?>" rel="stylesheet">
-  <link href="<?= $e($url('/styles/lottery.css')) ?>?v=<?= $e($appVersion) ?>" rel="stylesheet">
+  <link href="<?= $e($url('/styles/chest.css')) ?>?v=<?= $e($appVersion) ?>" rel="stylesheet">
 </head>
 <body>
 <?php if (!empty($supportControl)): ?><div class="alert alert-danger rounded-0 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2"><div><strong>Mode contrôle de compte actif</strong> · vous consultez le compte de <?= $e($supportControl['target_first_name'].' '.$supportControl['target_last_name']) ?>. Les pages et actions sont journalisées, sans enregistrer le contenu des champs.</div><form method="post" action="<?= $e($url('/administration/controle/arreter')) ?>"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-sm btn-dark" type="submit">Arrêter le contrôle</button></form></div><?php endif ?>
@@ -39,11 +39,8 @@
 </nav>
 <?php endif ?>
 <main class="container py-5"><?= $body ?>
-<?php if ($loggedIn): ?>
-  <div data-lottery-event data-status-url="<?= $e($url('/loterie/boite')) ?>" data-claim-url="<?= $e($url('/loterie/boite/{id}/recuperer')) ?>" data-token="<?= $e($token) ?>" data-lottery-preview="<?= $layoutIsNewsletterAdmin ? '1' : '0' ?>" hidden></div>
-  <span class="lottery-box-stage" data-lottery-stage hidden><button class="lottery-ticket-sticker" type="button" data-lottery-open aria-label="Ticket de loterie"><span class="lottery-ticket-icon" aria-hidden="true">&#127915;</span><span>Ticket de loterie</span></button><span class="lottery-sticker-hint" data-lottery-sticker-hint hidden></span></span>
-  <div class="lottery-confetti" data-lottery-confetti aria-hidden="true" hidden></div>
-  <div class="modal fade" id="lotteryWinModal" tabindex="-1" aria-labelledby="lotteryWinTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content lottery-win-modal"><div class="modal-header border-0"><button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="Fermer"></button></div><div class="modal-body text-center px-4 pb-4"><div class="lottery-win-icon" aria-hidden="true">&#127915;</div><p class="eyebrow mb-2">Une petite chance en plus</p><h2 class="h3" id="lotteryWinTitle">Bravo, vous avez remport&eacute; un ticket de loterie !</h2><p class="text-secondary mt-3"><span data-lottery-chance-copy>&Agrave; chaque nouvelle page, vos chances de trouver un ticket diminuent au fil de vos gains.</span> Certains sont bien coll&eacute;s : maintenez votre doigt ou le clic quelques instants pour les d&eacute;coller. Vous pouvez gagner jusqu&#39;&agrave; cinq tickets. Le 25 d&eacute;cembre, une personne tir&eacute;e au sort gagnera une belle surprise !</p><p class="small text-secondary" data-lottery-preview-note hidden>Aper&ccedil;u administrateur : aucun ticket ne sera ajout&eacute; au compte.</p><button class="btn btn-love btn-lg mt-2" type="button" data-lottery-confirm>R&eacute;cup&eacute;rer mon ticket</button><p class="small text-danger mt-3 mb-0" data-lottery-error hidden></p></div></div></div></div>
+<?php if ($loggedIn && empty($chestExcluded) && empty($chestGameClosed)): ?>
+  <div data-chest-clue data-url="<?= $e($url('/coffre/fragment')) ?>" data-token="<?= $e($token) ?>" hidden><button class="chest-paper" type="button" data-chest-paper>Petit papier mystérieux</button><span class="chest-paper-clue" data-chest-paper-clue hidden></span></div>
 <?php endif ?>
 </main>
 <?php if (empty($hideSiteChrome)): ?>

@@ -163,6 +163,87 @@ final class StripePaymentService
         $this->notifyPaymentOutcome($paymentId, 'succeeded', $baseUrl);
     }
 
+    /** Cancels open Stripe sessions before privately comping one of the owner's orders. */
+    public function expireSessionsBeforeOwnerComp(int $userId, array $orderIds, string $baseUrl): void
+    {
+        $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn (int $id): bool => $id > 0)));
+        if ($orderIds === []) return;
+        $marks = implode(',', array_fill(0, count($orderIds), '?'));
+        $query = $this->pdo->prepare("SELECT DISTINCT p.* FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.provider = ? AND p.status IN ('creating','checkout_open') ORDER BY p.id");
+        $query->execute([...$orderIds, ...$orderIds, $this->provider()]);
+        $active = $query->fetchAll();
+        if ($active && !$this->configured()) throw new PaymentInProgressException('Une session de paiement Stripe est encore ouverte. Elle doit être vérifiée avant de prendre en charge cette commande.');
+
+        foreach ($active as $payment) {
+            if ($payment['status'] === 'creating' || trim((string) $payment['provider_checkout_id']) === '') {
+                throw new PaymentInProgressException('Une session de paiement est en cours de préparation. Attendez quelques instants puis réessayez.');
+            }
+            $session = $this->client()->checkout->sessions->retrieve((string) $payment['provider_checkout_id']);
+            if ((bool) ($session->livemode ?? false) !== ($this->mode() === 'live')
+                || (int) ($session->metadata->surpricase_payment_id ?? 0) !== (int) $payment['id']
+                || (int) ($session->metadata->surpricase_order_id ?? 0) !== (int) $payment['order_id']
+                || (int) ($session->amount_total ?? -1) !== (int) $payment['amount_cents']) {
+                throw new \UnexpectedValueException('La session Stripe ouverte ne correspond pas à la commande à prendre en charge.');
+            }
+            if ($session->status === 'complete' && ($session->payment_status ?? '') === 'paid') {
+                $this->pdo->beginTransaction();
+                try {
+                    $this->markPaymentSucceeded((int) $payment['id'], (int) $payment['order_id'], $session);
+                    $this->pdo->commit();
+                } catch (\Throwable $exception) {
+                    if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                    throw $exception;
+                }
+                $this->notifyPaymentOutcome((int) $payment['id'], 'succeeded', $baseUrl);
+                throw new PaymentInProgressException('Stripe vient de confirmer un paiement pour cette commande. Actualisez la page avant de continuer.');
+            }
+            if ($session->status === 'open') $this->client()->checkout->sessions->expire((string) $payment['provider_checkout_id']);
+            elseif ($session->status !== 'expired') throw new PaymentInProgressException('Stripe vérifie encore une tentative de paiement. Actualisez votre compte avant de réessayer.');
+            $this->pdo->prepare("UPDATE payments SET status = 'expired', failure_code = 'owner_comp' WHERE id = ? AND status IN ('creating','checkout_open')")->execute([(int) $payment['id']]);
+            $this->promoCodes->finishPayment((int) $payment['id'], false);
+        }
+    }
+
+    /** Records the owner's order as complimentary without creating a Stripe charge. */
+    public function completeOwnerComplimentaryOrders(int $userId, array $orderIds, array $billing, string $baseUrl): void
+    {
+        $orderIds = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn (int $id): bool => $id > 0)));
+        sort($orderIds);
+        if ($orderIds === []) throw new \RuntimeException('Aucune commande ne peut être validée.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $marks = implode(',', array_fill(0, count($orderIds), '?'));
+            $query = $this->pdo->prepare("SELECT * FROM orders WHERE user_id = ? AND id IN ($marks) AND payment_status <> 'paid' AND status NOT IN ('cancelled','refunded') ORDER BY id FOR UPDATE");
+            $query->execute([$userId, ...$orderIds]);
+            $orders = $query->fetchAll();
+            $currentIds = array_map(static fn (array $order): int => (int) $order['id'], $orders);
+            if ($currentIds !== $orderIds) throw new \RuntimeException('Une commande a changé. Actualisez le récapitulatif.');
+
+            $active = $this->pdo->prepare("SELECT COUNT(DISTINCT p.id) FROM payments p LEFT JOIN payment_order_allocations a ON a.payment_id = p.id WHERE (p.order_id IN ($marks) OR a.order_id IN ($marks)) AND p.provider = ? AND p.status IN ('creating','checkout_open')");
+            $active->execute([...$orderIds, ...$orderIds, $this->provider()]);
+            if ((int) $active->fetchColumn() > 0) throw new PaymentInProgressException('Une tentative de paiement reste active. Actualisez votre compte puis réessayez.');
+
+            $total = array_sum(array_map(static fn (array $order): int => (int) $order['total_cents'], $orders));
+            $anchor = $orders[0];
+            $idempotencyKey = hash('sha256', 'owner-comp:'.$userId.':'.implode(',', $orderIds));
+            $this->pdo->prepare("INSERT INTO payments (order_id, provider, idempotency_key, status, amount_cents, promotion_code, discount_cents, currency, paid_at) VALUES (?, 'promo_free', ?, 'succeeded', 0, 'OWNER-COMPLIMENTARY', ?, 'EUR', CURRENT_TIMESTAMP)")
+                ->execute([(int) $anchor['id'], $idempotencyKey, $total]);
+            $paymentId = (int) $this->pdo->lastInsertId();
+            $allocation = $this->pdo->prepare('INSERT INTO payment_order_allocations (payment_id, order_id, amount_cents) VALUES (?, ?, 0)');
+            foreach ($orders as $order) {
+                $allocation->execute([$paymentId, (int) $order['id']]);
+                $this->pdo->prepare("UPDATE orders SET status = 'paid', payment_status = 'paid', buyer_type = ?, buyer_company_name = ?, buyer_siren = ?, buyer_vat_number = ?, buyer_phone = ?, buyer_address_line1 = ?, buyer_address_line2 = ?, buyer_postal_code = ?, buyer_city = ?, buyer_region = ?, buyer_country_code = ? WHERE id = ? AND user_id = ?")
+                    ->execute([$billing['buyer_type'] ?? ($order['buyer_type'] ?: 'individual'), $billing['buyer_company_name'] ?: null, $billing['buyer_siren'] ?: null, $billing['buyer_vat_number'] ?: null, $billing['buyer_phone'] ?: null, $billing['buyer_address_line1'] ?: null, $billing['buyer_address_line2'] ?: null, $billing['buyer_postal_code'] ?: null, $billing['buyer_city'] ?: null, $billing['buyer_region'] ?: null, $billing['buyer_country_code'] ?: null, (int) $order['id'], $userId]);
+            }
+            $this->pdo->commit();
+        } catch (\Throwable $exception) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $exception;
+        }
+        $this->notifyPaymentOutcome($paymentId, 'succeeded', $baseUrl);
+    }
+
     /** Creates or reuses an open Checkout Session for an owned order. */
     public function checkout(int $orderId, int $userId, array $items, string $baseUrl, ?array $promoQuote = null): string
     {
