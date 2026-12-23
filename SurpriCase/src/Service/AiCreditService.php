@@ -56,6 +56,11 @@ final class AiCreditService
         $pdo->beginTransaction();
         try {
             $pdo->prepare('INSERT IGNORE INTO ai_credit_accounts (user_id) VALUES (?)')->execute([$userId]);
+            if ($calendarId !== null && $this->hasUsageReservation($userId, $calendarId, $feature)) {
+                $pdo->commit();
+                return true;
+            }
+
             $update = $pdo->prepare('UPDATE ai_credit_accounts SET balance_cents = balance_cents - ? WHERE user_id = ? AND balance_cents >= ?');
             $update->execute([$cents, $userId, $cents]);
             if ($update->rowCount() !== 1) { $pdo->rollBack(); return false; }
@@ -64,8 +69,25 @@ final class AiCreditService
             return true;
         } catch (\Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($calendarId !== null && $this->isDuplicateKeyViolation($exception) && $this->hasUsageReservation($userId, $calendarId, $feature)) {
+                return true;
+            }
             throw $exception;
         }
+    }
+
+    private function hasUsageReservation(int $userId, int $calendarId, string $feature): bool
+    {
+        $statement = $this->database->pdo()->prepare("SELECT 1 FROM ai_credit_transactions WHERE user_id = ? AND calendar_id = ? AND event_type = 'usage' AND feature = ? LIMIT 1");
+        $statement->execute([$userId, $calendarId, $feature]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    private function isDuplicateKeyViolation(\Throwable $exception): bool
+    {
+        if (!$exception instanceof \PDOException) return false;
+        $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+        return $exception->getCode() === '23000' && in_array($driverCode, [19, 1062], true);
     }
 
     public function refund(int $userId, int $cents, string $feature, ?int $calendarId = null): void
