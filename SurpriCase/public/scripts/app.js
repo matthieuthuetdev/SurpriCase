@@ -159,8 +159,20 @@ document.addEventListener('click', async (event) => {
   const candidates = [...document.querySelectorAll('main p, main h1, main h2, main h3, main li, main .card-title')]
     .filter((element) => element.getClientRects().length && !element.querySelector('a, button, input, select, textarea, label'));
   const destination = candidates.length ? candidates[Math.floor(Math.random() * candidates.length)] : document.querySelector('main');
-  if (destination) destination.append(clueRoot);
-  clueRoot.hidden = false;
+  const showPaper = () => {
+    if (destination) destination.append(clueRoot);
+    clueRoot.hidden = false;
+  };
+  if (clueRoot.dataset.adminPreview === '1') {
+    document.addEventListener('keydown', (event) => {
+      const target = event.target;
+      const isEditing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+      if (event.key.toLowerCase() !== 'a' || event.altKey || event.ctrlKey || event.metaKey || isEditing || !clueRoot.hidden) return;
+      showPaper();
+    });
+  } else {
+    showPaper();
+  }
   paper.addEventListener('click', async () => {
     paper.disabled = true;
     try {

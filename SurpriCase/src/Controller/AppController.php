@@ -78,7 +78,9 @@ final class AppController
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
         $this->checkCsrf($request);
-        if ($this->chestGame->isExcluded((string) $user['email']) || $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn()) {
+        $ownerPracticeAccount = $this->isOwnerAccount($user) && $this->chestGame->isExcluded((string) $user['email']);
+        $gameClosed = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
+        if ($gameClosed && !$ownerPracticeAccount) {
             return $this->json(['error' => 'Le coffre n’est plus disponible.'], 410);
         }
         $clueToken = (string) $request->request->get('clue_token', '');
@@ -3341,6 +3343,7 @@ final class AppController
         }
         $data['chestExcluded'] = $layoutEmail !== '' && $this->chestGame->isExcluded($layoutEmail);
         $data['chestGameClosed'] = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
+        $data['canPreviewChestClue'] = $loggedIn && $this->isOwnerAccount(['email' => $layoutEmail]) && !empty($data['chestExcluded']);
         $data['showChestClue'] = false;
         $data['chestClueToken'] = '';
         $data['chestClueChance'] = 0;
@@ -3353,6 +3356,9 @@ final class AppController
             } else {
                 $request->getSession()->remove('chest_clue_nonce');
             }
+        } elseif (!empty($data['canPreviewChestClue'])) {
+            $data['chestClueToken'] = bin2hex(random_bytes(32));
+            $request->getSession()->set('chest_clue_nonce', hash('sha256', $data['chestClueToken']));
         } else {
             $request->getSession()->remove('chest_clue_nonce');
         }

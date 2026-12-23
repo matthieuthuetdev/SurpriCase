@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.23.1',
+    'current' => '1.24.0',
     'releases' => [
+        [
+            'version' => '1.24.0',
+            'date' => '2026-12-23',
+            'summary' => 'Apercu manuel du papier-indice avec la touche A pour les comptes proprietaire exclus du tirage.',
+        ],
         [
             'version' => '1.23.1',
             'date' => '2026-12-20',
