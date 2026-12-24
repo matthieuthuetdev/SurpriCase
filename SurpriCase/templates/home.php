@@ -17,7 +17,7 @@
   </div>
 </section>
 
-<section class="lottery-event mt-4" data-lottery-draw data-state-url="<?= $e($url('/loterie/tirage')) ?>" data-status="<?= $e($lotteryDrawState['status'] ?? 'upcoming') ?>" data-scheduled-at="<?= $e($lotteryDrawState['scheduledAtIso'] ?? '') ?>" aria-labelledby="lottery-draw-title">
+<section class="lottery-event mt-4" data-lottery-draw data-state-url="<?= $e($url('/loterie/tirage').'?v='.$appVersion) ?>" data-status="<?= $e($lotteryDrawState['status'] ?? 'upcoming') ?>" data-scheduled-at="<?= $e($lotteryDrawState['scheduledAtIso'] ?? '') ?>" aria-labelledby="lottery-draw-title">
   <div class="lottery-event-copy">
     <p class="eyebrow mb-1">Grand tirage SurpriCase</p>
     <h2 class="h3 mb-2" id="lottery-draw-title">La grande roue du tirage</h2>

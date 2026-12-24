@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.27.0',
+    'current' => '1.27.1',
     'releases' => [
+        [
+            'version' => '1.27.1',
+            'date' => '2026-12-24',
+            'summary' => 'Contournement du cache 404 de l’hébergement sur l’URL de synchronisation du tirage.',
+        ],
         [
             'version' => '1.27.0',
             'date' => '2026-12-24',
