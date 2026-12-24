@@ -100,14 +100,13 @@ document.addEventListener('click', async (event) => {
           const interval = window.setInterval(() => { remaining -= 1; updateTimer(); if (remaining <= 0) window.clearInterval(interval); }, 1000);
         } else if (result.status === 'locked') {
           showMessage('Trop de tentatives. Le coffre est verrouillé pendant 24 heures.');
-        } else if (result.status === 'closed') {
-          showMessage('Le coffre a déjà été ouvert par une autre personne.');
-          root.dataset.closed = '1';
+        } else if (result.status === 'draw_closed') {
+          showMessage('Le tirage est termin\u00e9. Merci d\u2019avoir particip\u00e9.');
         } else if (result.status === 'solved' || result.status === 'practice_solved') {
-          showMessage(result.status === 'practice_solved' ? 'Code reconnu. Ce compte ne participe pas au tirage ; le coffre reste disponible pour les autres.' : 'Vous avez déjà tenté le coffre.', false);
+          showMessage(result.status === 'practice_solved' ? 'Code reconnu. Ce compte ne participe pas au tirage.' : 'Vous avez déjà tenté le coffre.', false);
         }
       } catch (_) { showMessage('Impossible de démarrer la tentative. Rechargez la page et réessayez.'); }
-      finally { if (startButton && root.dataset.closed !== '1') startButton.disabled = false; }
+      finally { if (startButton && root.dataset.solved !== '1') startButton.disabled = false; }
     });
     form?.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -118,15 +117,15 @@ document.addEventListener('click', async (event) => {
         const result = await response.json();
         if (result.status === 'won') {
           if (formWrap) formWrap.hidden = true;
-          root.dataset.closed = '1';
+          root.dataset.solved = '1';
           const ticketCount = Number(result.ticketCount || 0);
           const chances = Number(result.totalChances || 0);
           showMessage(chances > 0
-            ? 'Bravo ! Vous avez ouvert le coffre. Vos ' + ticketCount + ' ticket(s) vous donnent maintenant ' + chances + ' chances au tirage. Le coffre est ferm\u00e9 pour les autres.'
-            : 'Bravo ! Vous avez ouvert le coffre. Vous n\u2019avez aucun ticket pour participer au tirage. Le coffre est ferm\u00e9 pour les autres.', false);
+            ? 'Bravo ! Vous avez ouvert le coffre. Vos ' + ticketCount + ' ticket(s) vous donnent maintenant ' + chances + ' chances au tirage.'
+            : 'Bravo ! Vous avez ouvert le coffre. Vous n\u2019avez aucun ticket pour participer au tirage.', false);
         } else if (result.status === 'practice_solved') {
           if (formWrap) formWrap.hidden = true;
-          showMessage('Code reconnu. Ce compte est exclu du jeu : le coffre reste disponible pour les autres.', false);
+          showMessage('Code reconnu. Ce compte est exclu du tirage.', false);
         } else if (result.status === 'incorrect' || result.status === 'expired') {
           if (formWrap) formWrap.hidden = true;
           if (startButton) startButton.hidden = false;
@@ -136,10 +135,10 @@ document.addEventListener('click', async (event) => {
           if (formWrap) formWrap.hidden = true;
           if (startButton) startButton.hidden = true;
           showMessage('Trois tentatives ont échoué. Le coffre est verrouillé pendant 24 heures.');
-        } else if (result.status === 'closed') {
+        } else if (result.status === 'draw_closed') {
           if (formWrap) formWrap.hidden = true;
-          root.dataset.closed = '1';
-          showMessage('Le coffre a déjà été ouvert par une autre personne.');
+          if (startButton) startButton.hidden = true;
+          showMessage('Le tirage est termin\u00e9. Merci d\u2019avoir particip\u00e9.');
         } else if (result.status === 'not_started') {
           if (formWrap) formWrap.hidden = true;
           if (startButton) startButton.hidden = false;
@@ -181,7 +180,7 @@ document.addEventListener('click', async (event) => {
       if (!response.ok) throw new Error(result.error || 'Papier indisponible');
       paper.hidden = true;
       const clue = clueRoot.querySelector('[data-chest-paper-clue]');
-      if (clue) { clue.textContent = result.fragment || '____'; clue.hidden = false; }
+      if (clue) { clue.textContent = result.fragment || '----'; clue.hidden = false; }
     } catch (_) { paper.disabled = false; }
   });
 })();

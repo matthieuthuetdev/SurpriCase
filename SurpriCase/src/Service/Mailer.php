@@ -285,6 +285,38 @@ final class Mailer
         $this->send($recipient, 'Votre remboursement SurpriCase a été déclenché', $text, $html);
     }
 
+    public function sendLotteryDrawResult(string $recipient, string $firstName, int $ticketCount, bool $isWinner): void
+    {
+        $name = trim($firstName);
+        $safeName = htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $greetingText = $name !== '' ? 'Bonjour '.$name.',' : 'Bonjour,';
+        $greetingHtml = $name !== '' ? '<p style="font-size:16px;line-height:1.6">Bonjour '.$safeName.',</p>' : '<p style="font-size:16px;line-height:1.6">Bonjour,</p>';
+        $tickets = max(0, $ticketCount);
+        if ($isWinner) {
+            $subject = 'Vous avez gagné le tirage SurpriCase !';
+            $text = $greetingText."\n\nLe tirage au sort de SurpriCase a eu lieu : vous avez gagné le remboursement d’un calendrier ! Nous vous contacterons rapidement pour confirmer les modalités. Ce message vous annonce le gain ; le remboursement n’est pas déclenché automatiquement par cet e-mail.\n\nMerci d’avoir participé et bravo !\n\nL’équipe SurpriCase";
+            $headline = 'Bravo, vous avez gagné !';
+            $message = 'Le tirage au sort de SurpriCase vous a désigné(e) gagnant(e). Vous avez remporté le remboursement d’un calendrier.';
+            $detail = 'Nous vous contacterons rapidement pour confirmer les modalités. Cet e-mail annonce votre gain ; le remboursement n’est pas déclenché automatiquement par ce message.';
+        } else {
+            $subject = 'Résultat du tirage au sort SurpriCase';
+            $text = $greetingText."\n\nLe tirage au sort SurpriCase a eu lieu. Malgré vos $tickets ticket(s), vous n’avez malheureusement pas gagné cette fois-ci. Merci d’avoir participé — peut-être une prochaine fois !\n\nL’équipe SurpriCase";
+            $headline = 'Le tirage a eu lieu';
+            $message = 'Malgré vos <strong>'.$tickets.' ticket'.($tickets === 1 ? '' : 's').'</strong>, vous n’avez malheureusement pas gagné cette fois-ci.';
+            $detail = 'Merci d’avoir participé. Peut-être une prochaine fois !';
+        }
+
+        $html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+            .'<body style="margin:0;padding:32px 12px;background:#f7f2ef;font-family:Arial,Helvetica,sans-serif;color:#30282a">'
+            .'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #eadfda;border-radius:16px;overflow:hidden">'
+            .'<tr><td style="padding:22px 30px;background:#9e3447;color:#fff;font-size:22px;font-weight:700">SurpriCase</td></tr>'
+            .'<tr><td style="padding:30px"><h1 style="margin:0 0 18px;font-size:25px;line-height:1.3;color:#30282a">'.$headline.'</h1>'
+            .$greetingHtml.'<p style="font-size:16px;line-height:1.6">'.$message.'</p>'
+            .'<p style="padding:16px;border-radius:10px;background:#fff8f8;color:#61575a;line-height:1.6">'.$detail.'</p>'
+            .'<p style="margin:24px 0 0;line-height:1.6">Merci d’avoir participé,<br><strong>L’équipe SurpriCase</strong></p></td></tr></table></body></html>';
+        $this->send($recipient, $subject, $text, $html);
+    }
+
     public function send(string $recipient, string $subject, string $body, ?string $htmlBody = null): void
     {
         $dsn = $this->setting('MAILER_DSN');

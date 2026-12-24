@@ -28,8 +28,8 @@ final class ChestGameService
     public function state(?array $user): array
     {
         if ($user) $this->expireAttempt((int) $user['id']);
+        $drawn = $this->isDrawn();
 
-        $game = $this->pdo->query('SELECT winner_user_id, winner_at, winner_bonus_entries, is_closed FROM chest_game_settings WHERE id = 1')->fetch() ?: [];
         $attempt = null;
         $ticketCount = 0;
         if ($user) {
@@ -39,6 +39,9 @@ final class ChestGameService
             $tickets = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source = 'lottery'");
             $tickets->execute([(int) $user['id']]);
             $ticketCount = (int) $tickets->fetchColumn();
+            $bonus = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source = 'chest_bonus'");
+            $bonus->execute([(int) $user['id']]);
+            $bonusEntries = (int) $bonus->fetchColumn();
         }
 
         $now = time();
@@ -48,13 +51,13 @@ final class ChestGameService
         return [
             'isLoggedIn' => $user !== null,
             'excluded' => $user ? $this->isExcluded((string) $user['email']) : false,
-            'closed' => !empty($game['is_closed']) || !empty($game['winner_user_id']),
+            'drawn' => $drawn,
             'attemptSeconds' => $expires ? max(0, $expires - $now) : 0,
             'lockSeconds' => $locked ? max(0, $locked - $now) : 0,
             'failedAttempts' => (int) ($attempt['failed_attempts'] ?? 0),
             'solved' => !empty($attempt['solved_at']),
             'lotteryTickets' => $ticketCount,
-            'bonusEntries' => (int) ($game['winner_bonus_entries'] ?? 0),
+            'bonusEntries' => $bonusEntries ?? 0,
         ];
     }
 
@@ -62,13 +65,13 @@ final class ChestGameService
     {
         $this->pdo->beginTransaction();
         try {
-            $gameQuery = $this->pdo->query('SELECT winner_user_id, is_closed FROM chest_game_settings WHERE id = 1 FOR UPDATE');
-            $game = $gameQuery->fetch() ?: [];
-            $excluded = $this->isExcluded($email);
-            if ((!empty($game['is_closed']) || !empty($game['winner_user_id'])) && !$excluded) {
+            $draw = $this->pdo->query('SELECT drawn_at FROM lottery_draws WHERE id = 1 FOR UPDATE')->fetch() ?: [];
+            if (!empty($draw['drawn_at'])) {
                 $this->pdo->commit();
-                return ['status' => 'closed'];
+                return ['status' => 'draw_closed'];
             }
+            $this->pdo->query('SELECT id FROM chest_game_settings WHERE id = 1 FOR UPDATE')->fetchColumn();
+            $excluded = $this->isExcluded($email);
 
             $this->pdo->prepare('INSERT IGNORE INTO chest_user_attempts (user_id) VALUES (?)')->execute([$userId]);
             $query = $this->pdo->prepare('SELECT attempt_expires_at, failed_attempts, locked_until, solved_at FROM chest_user_attempts WHERE user_id = ? FOR UPDATE');
@@ -112,7 +115,12 @@ final class ChestGameService
     {
         $this->pdo->beginTransaction();
         try {
-            $gameQuery = $this->pdo->query('SELECT access_code, winner_user_id, winner_bonus_entries, is_closed FROM chest_game_settings WHERE id = 1 FOR UPDATE');
+            $draw = $this->pdo->query('SELECT drawn_at FROM lottery_draws WHERE id = 1 FOR UPDATE')->fetch() ?: [];
+            if (!empty($draw['drawn_at'])) {
+                $this->pdo->commit();
+                return ['status' => 'draw_closed'];
+            }
+            $gameQuery = $this->pdo->query('SELECT access_code FROM chest_game_settings WHERE id = 1 FOR UPDATE');
             $game = $gameQuery->fetch() ?: throw new \RuntimeException('Le coffre n’est pas configuré.');
             $this->pdo->prepare('INSERT IGNORE INTO chest_user_attempts (user_id) VALUES (?)')->execute([$userId]);
             $query = $this->pdo->prepare('SELECT attempt_expires_at, failed_attempts, locked_until, solved_at FROM chest_user_attempts WHERE user_id = ? FOR UPDATE');
@@ -149,15 +157,10 @@ final class ChestGameService
                 $this->pdo->commit();
                 return ['status' => 'practice_solved'];
             }
-            if (!empty($game['is_closed']) || !empty($game['winner_user_id'])) {
-                $this->pdo->commit();
-                return ['status' => 'closed'];
-            }
-            $ticketQuery = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source = 'lottery'");
+            $ticketQuery = $this->pdo->prepare("SELECT COUNT(*) FROM lottery_tickets WHERE user_id = ? AND source IN ('lottery','chest_bonus')");
             $ticketQuery->execute([$userId]);
             $ticketCount = (int) $ticketQuery->fetchColumn();
             $bonusEntries = $ticketCount;
-            $this->pdo->prepare('UPDATE chest_game_settings SET winner_user_id = ?, winner_at = UTC_TIMESTAMP(), winner_bonus_entries = ?, is_closed = 1 WHERE id = 1 AND is_closed = 0 AND winner_user_id IS NULL')->execute([$userId, $bonusEntries]);
             if ($bonusEntries > 0) {
                 $insertDrop = $this->pdo->prepare("INSERT INTO lottery_drops (user_id, scheduled_at, status, claimed_at) VALUES (?, ?, 'claimed', UTC_TIMESTAMP())");
                 $insertTicket = $this->pdo->prepare("INSERT INTO lottery_tickets (user_id, drop_id, ticket_code, source) VALUES (?, ?, ?, 'chest_bonus')");
@@ -186,9 +189,12 @@ final class ChestGameService
         $this->pdo->prepare('INSERT IGNORE INTO chest_user_attempts (user_id) VALUES (?)')->execute([$userId]);
         $limited = $this->pdo->prepare('UPDATE chest_user_attempts SET clue_count = LEAST(clue_count + 1, 5) WHERE user_id = ?');
         $limited->execute([$userId]);
-        $code = (string) $this->pdo->query('SELECT access_code FROM chest_game_settings WHERE id = 1')->fetchColumn();
-        $position = random_int(0, 3);
-        return str_repeat('_', $position).$code[$position].str_repeat('_', 3 - $position);
+        return (string) $this->pdo->query('SELECT access_code FROM chest_game_settings WHERE id = 1')->fetchColumn();
+    }
+
+    public function isDrawn(): bool
+    {
+        return (bool) $this->pdo->query('SELECT (drawn_at IS NOT NULL) FROM lottery_draws WHERE id = 1')->fetchColumn();
     }
 
     public function clueChance(int $userId): int
@@ -197,7 +203,7 @@ final class ChestGameService
         $query = $this->pdo->prepare('SELECT clue_count FROM chest_user_attempts WHERE user_id = ?');
         $query->execute([$userId]);
         $openedClues = (int) $query->fetchColumn();
-        $chances = [25, 20, 15, 10, 1];
+        $chances = [50, 40, 30, 20, 10];
         return $chances[min($openedClues, count($chances) - 1)];
     }
 

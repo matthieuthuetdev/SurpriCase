@@ -99,6 +99,33 @@ final class Database
                 starts_at DATETIME NOT NULL,
                 is_active TINYINT(1) NOT NULL DEFAULT 1
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_draws (
+                id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+                scheduled_at DATETIME NOT NULL,
+                drawn_at DATETIME NULL,
+                winner_user_id INT UNSIGNED NULL,
+                total_tickets INT UNSIGNED NOT NULL DEFAULT 0,
+                participant_count INT UNSIGNED NOT NULL DEFAULT 0,
+                CONSTRAINT fk_lottery_draw_winner FOREIGN KEY (winner_user_id) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_draw_notifications (
+                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                draw_id TINYINT UNSIGNED NOT NULL,
+                user_id INT UNSIGNED NOT NULL,
+                recipient_email VARCHAR(254) NOT NULL,
+                first_name VARCHAR(120) NOT NULL DEFAULT '',
+                ticket_count INT UNSIGNED NOT NULL,
+                is_winner TINYINT(1) NOT NULL DEFAULT 0,
+                status ENUM('pending','sending','sent') NOT NULL DEFAULT 'pending',
+                locked_at DATETIME NULL,
+                next_attempt_at DATETIME NULL,
+                sent_at DATETIME NULL,
+                last_error VARCHAR(500) NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_lottery_draw_user (draw_id, user_id),
+                INDEX idx_lottery_draw_notification_status (status, locked_at),
+                CONSTRAINT fk_lottery_draw_notification_draw FOREIGN KEY (draw_id) REFERENCES lottery_draws(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS chest_game_settings (
                 id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
                 access_code CHAR(4) CHARACTER SET ascii NOT NULL,
@@ -652,6 +679,10 @@ final class Database
         if ($startDate->format('H:i:s') >= '22:25:00') $startDate = $startDate->modify('+1 day');
         $startAt = $startDate->setTime(22, 25)->format('Y-m-d H:i:s');
         $this->pdo->prepare('INSERT IGNORE INTO lottery_settings (id, starts_at) VALUES (1, ?)')->execute([$startAt]);
+        $drawAt = (new \DateTimeImmutable('2026-12-25 00:00:00', new \DateTimeZone('Europe/Paris')))
+            ->setTimezone(new \DateTimeZone('UTC'))
+            ->format('Y-m-d H:i:s');
+        $this->pdo->prepare('INSERT IGNORE INTO lottery_draws (id, scheduled_at) VALUES (1, ?)')->execute([$drawAt]);
 
         $this->ensureColumn('lottery_settings', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
         $this->pdo->exec('UPDATE lottery_settings SET is_active = 0 WHERE id = 1');
@@ -663,6 +694,7 @@ final class Database
         $this->ensureColumn('lottery_tickets', 'source', "VARCHAR(24) NOT NULL DEFAULT 'lottery'");
         $this->ensureColumn('chest_user_attempts', 'clue_count', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0');
         $this->ensureColumn('chest_game_settings', 'is_closed', 'TINYINT(1) NOT NULL DEFAULT 0');
+        $this->ensureColumn('lottery_draw_notifications', 'next_attempt_at', 'DATETIME NULL');
         $this->pdo->exec("UPDATE lottery_tickets lt JOIN users u ON u.id = lt.user_id SET lt.source = 'owner_excluded' WHERE LOWER(u.email) IN ('mthuet.pro@gmail.com', 'mattmatt.thuet@gmail.com') AND lt.source IN ('lottery','chest_bonus')");
         $this->ensureColumn('payments', 'promo_code_id', 'INT UNSIGNED NULL');
         $this->ensureColumn('payments', 'promo_code_redemption_id', 'BIGINT UNSIGNED NULL');

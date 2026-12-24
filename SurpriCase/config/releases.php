@@ -5,8 +5,18 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.24.0',
+    'current' => '1.26.0',
     'releases' => [
+        [
+            'version' => '1.26.0',
+            'date' => '2026-12-24',
+            'summary' => 'Tirage unique au premier passage après minuit le 25 décembre, notifications par e-mail, coffre accessible à tous les comptes non résolus et indices révélant le code complet plus fréquemment.',
+        ],
+        [
+            'version' => '1.25.0',
+            'date' => '2026-12-23',
+            'summary' => 'Page 404 SurpriCase avec retour a l’accueil et easter egg du lutin.',
+        ],
         [
             'version' => '1.24.0',
             'date' => '2026-12-23',

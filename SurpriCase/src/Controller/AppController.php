@@ -15,6 +15,7 @@ use App\Service\ScheduledInvitationService;
 use App\Service\StripePaymentService;
 use App\Service\SiteMaintenanceService;
 use App\Service\ChestGameService;
+use App\Service\LotteryDrawService;
 use PDO;
 use Symfony\Component\HttpFoundation\File\Exception\FileException;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -35,7 +36,7 @@ final class AppController
         'pro' => ['name' => 'Pro', 'price' => 5.99, 'price_cents' => 599, 'text' => true, 'image' => true, 'ai' => true],
     ];
 
-    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private SiteMaintenanceService $siteMaintenance, private ChestGameService $chestGame, private string $projectDir)
+    public function __construct(Database $database, private Mailer $mailer, private AiCreditService $aiCredits, private OpenAiService $openAi, private ScheduledInvitationService $scheduledInvitations, private StripePaymentService $stripePayments, private PromoCodeService $promoCodes, private ErrorReporter $errorReporter, private SiteMaintenanceService $siteMaintenance, private ChestGameService $chestGame, private LotteryDrawService $lotteryDraw, private string $projectDir)
     {
         $this->pdo = $database->pdo();
     }
@@ -50,7 +51,10 @@ final class AppController
             $user = $query->fetch() ?: null;
         }
 
-        return $this->page($request, 'home', ['chestState' => $this->chestGame->state($user)]);
+        return $this->page($request, 'home', [
+            'chestState' => $this->chestGame->state($user),
+            'lotteryDrawState' => $this->lotteryDraw->state(),
+        ]);
     }
 
     #[Route('/coffre/tenter', name: 'chest_begin', methods: ['POST'])]
@@ -78,10 +82,8 @@ final class AppController
         $user = $this->requireUser($request);
         if ($user instanceof Response) return $user;
         $this->checkCsrf($request);
-        $ownerPracticeAccount = $this->isOwnerAccount($user) && $this->chestGame->isExcluded((string) $user['email']);
-        $gameClosed = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
-        if ($gameClosed && !$ownerPracticeAccount) {
-            return $this->json(['error' => 'Le coffre n’est plus disponible.'], 410);
+        if ($this->chestGame->isDrawn()) {
+            return $this->json(['error' => 'Le tirage est terminé.'], 410);
         }
         $clueToken = (string) $request->request->get('clue_token', '');
         $storedClueToken = (string) $request->getSession()->get('chest_clue_nonce', '');
@@ -3342,12 +3344,18 @@ final class AppController
             }
         }
         $data['chestExcluded'] = $layoutEmail !== '' && $this->chestGame->isExcluded($layoutEmail);
-        $data['chestGameClosed'] = (bool) $this->pdo->query('SELECT (is_closed = 1 OR winner_user_id IS NOT NULL) FROM chest_game_settings WHERE id = 1')->fetchColumn();
+        $data['chestGameClosed'] = $this->chestGame->isDrawn();
+        $data['chestSolved'] = false;
+        if ($loggedIn) {
+            $solvedQuery = $this->pdo->prepare('SELECT solved_at FROM chest_user_attempts WHERE user_id = ?');
+            $solvedQuery->execute([$currentUserId]);
+            $data['chestSolved'] = (bool) $solvedQuery->fetchColumn();
+        }
         $data['canPreviewChestClue'] = $loggedIn && $this->isOwnerAccount(['email' => $layoutEmail]) && !empty($data['chestExcluded']);
         $data['showChestClue'] = false;
         $data['chestClueToken'] = '';
         $data['chestClueChance'] = 0;
-        if ($loggedIn && empty($data['chestExcluded']) && empty($data['chestGameClosed'])) {
+        if ($loggedIn && empty($data['chestExcluded']) && empty($data['chestSolved'])) {
             $data['chestClueChance'] = $this->chestGame->clueChance($currentUserId);
             $data['showChestClue'] = random_int(1, 100) <= $data['chestClueChance'];
             if ($data['showChestClue']) {
