@@ -240,8 +240,11 @@ document.querySelectorAll('[data-cart-form]').forEach(updateCart);
   };
 
   const targetRotation = () => {
-    const rotation = Number(state.targetRotationDegrees);
-    return Number.isFinite(rotation) && rotation > 0 ? rotation : 360 * 10;
+    const names = Array.isArray(state.entries) ? state.entries : [];
+    const segment = Number(state.winningSegment);
+    if (!names.length || !Number.isInteger(segment) || segment < 0 || segment >= names.length) return 360 * 300;
+    const centerAngle = (segment + 0.5) * (360 / names.length);
+    return (360 * 300) + ((360 - centerAngle) % 360);
   };
 
   const renderWheel = () => {
@@ -276,11 +279,17 @@ document.querySelectorAll('[data-cart-form]').forEach(updateCart);
     const start = Date.parse(state.startedAtIso);
     const end = Date.parse(state.endsAtIso);
     const finishRotation = targetRotation();
+    const durationSeconds = Math.max(1, (end - start) / 1000);
+    const initialSpeedFactor = (360 * durationSeconds) / finishRotation;
 
     const frame = () => {
       const now = Date.now() + serverOffsetMs;
       const progress = Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start)));
-      const eased = 1 - Math.pow(1 - progress, 4);
+      const eased = Math.max(0, Math.min(1,
+        initialSpeedFactor * progress
+        + (3 - 2 * initialSpeedFactor) * progress * progress
+        + (initialSpeedFactor - 2) * progress * progress * progress
+      ));
       wheel.style.transform = `rotate(${finishRotation * eased}deg)`;
       if (progress < 1) animationFrame = requestAnimationFrame(frame);
       else animationFrame = 0;

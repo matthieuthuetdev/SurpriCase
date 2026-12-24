@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.27.1',
+    'current' => '1.27.2',
     'releases' => [
+        [
+            'version' => '1.27.2',
+            'date' => '2026-12-24',
+            'summary' => 'La roue démarre à un tour par seconde et ralentit progressivement jusqu’à l’arrêt exact au terme des dix minutes.',
+        ],
         [
             'version' => '1.27.1',
             'date' => '2026-12-24',
