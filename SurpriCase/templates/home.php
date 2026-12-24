@@ -17,11 +17,21 @@
   </div>
 </section>
 
-<?php if (!empty($lotteryDrawState['drawn'])): ?>
-<div class="alert alert-info mt-4 mb-0" role="status"><strong>Le tirage au sort est terminé.</strong> Merci à toutes les personnes qui ont participé. Les résultats ont été envoyés par e-mail.</div>
-<?php else: ?>
-<div class="alert alert-info mt-4 mb-0" role="status"><strong>Le tirage au sort aura lieu le 25 décembre à minuit.</strong> La première visite du site à partir de cette heure déclenchera le tirage.</div>
-<?php endif ?>
+<section class="lottery-event mt-4" data-lottery-draw data-state-url="<?= $e($url('/loterie/tirage')) ?>" data-status="<?= $e($lotteryDrawState['status'] ?? 'upcoming') ?>" data-scheduled-at="<?= $e($lotteryDrawState['scheduledAtIso'] ?? '') ?>" aria-labelledby="lottery-draw-title">
+  <div class="lottery-event-copy">
+    <p class="eyebrow mb-1">Grand tirage SurpriCase</p>
+    <h2 class="h3 mb-2" id="lottery-draw-title">La grande roue du tirage</h2>
+    <p class="mb-0" data-lottery-message>
+      <?php if (($lotteryDrawState['status'] ?? 'upcoming') === 'finished'): ?>Le tirage est terminé.<?php else: ?>Le tirage commence dans <strong data-lottery-countdown>--:--:--</strong><?php endif ?>
+    </p>
+  </div>
+  <div class="lottery-wheel-wrap" data-lottery-wheel-wrap <?= ($lotteryDrawState['status'] ?? 'upcoming') === 'upcoming' ? 'hidden' : '' ?> aria-live="polite">
+    <div class="lottery-wheel-pointer" aria-hidden="true"></div>
+    <div class="lottery-wheel" data-lottery-wheel role="img" aria-label="Roue du tirage au sort"></div>
+    <div class="lottery-wheel-hub" aria-hidden="true">★</div>
+  </div>
+  <p class="lottery-wheel-result mb-0" data-lottery-result <?= ($lotteryDrawState['status'] ?? 'upcoming') !== 'finished' ? 'hidden' : '' ?>></p>
+</section>
 
 <section class="chest-card mt-4" id="coffre" data-chest data-start-url="<?= $e($url('/coffre/tenter')) ?>" data-submit-url="<?= $e($url('/coffre/verifier')) ?>" data-token="<?= $e($token) ?>" data-logged-in="<?= !empty($chestState['isLoggedIn']) ? '1' : '0' ?>" data-excluded="<?= !empty($chestState['excluded']) ? '1' : '0' ?>" data-failed="<?= (int) ($chestState['failedAttempts'] ?? 0) ?>" data-attempt-seconds="<?= (int) ($chestState['attemptSeconds'] ?? 0) ?>" data-lock-seconds="<?= (int) ($chestState['lockSeconds'] ?? 0) ?>" data-solved="<?= !empty($chestState['solved']) ? '1' : '0' ?>">
   <div class="chest-illustration" aria-hidden="true"><div class="chest-lid"></div><div class="chest-body"><span class="chest-lock"></span></div><span class="chest-glow"></span></div>

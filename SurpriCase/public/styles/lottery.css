@@ -15,3 +15,16 @@
 @keyframes lottery-confetti-fall{to{transform:translateY(105vh) rotate(720deg);opacity:0}}
 @media(max-width:600px){.lottery-ticket-sticker{font-size:.74rem}.lottery-sticker-hint{display:block;margin:.4rem 0 0}}
 @media(prefers-reduced-motion:reduce){.lottery-ticket-sticker,.lottery-win-icon,.lottery-confetti span{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.lottery-event{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(14rem,31rem);align-items:center;gap:1rem 2rem;overflow:hidden;padding:1.5rem 2rem;border:1px solid #ead4d7;border-radius:1.25rem;background:radial-gradient(ellipse at 80% 48%,#fff 0,#fff9f5 45%,#f8eaeb 100%);box-shadow:0 1rem 2.5rem #632c3510}
+.lottery-event-copy{position:relative;z-index:1}.lottery-event-copy h2{color:#40262c}.lottery-event-copy p:last-child{color:#66565a}
+.lottery-wheel-wrap{position:relative;display:grid;place-items:center;width:min(100%,31rem);aspect-ratio:1;margin-inline:auto}
+.lottery-wheel-wrap[hidden],[data-lottery-result][hidden]{display:none!important}
+.lottery-wheel{position:relative;width:100%;aspect-ratio:1;overflow:hidden;border:.55rem solid #fff;border-radius:50%;background:#9e3447;box-shadow:0 .5rem 1.5rem #48232c45,0 0 0 .12rem #bd8a55;will-change:transform}
+.lottery-wheel::after{content:"";position:absolute;inset:.4rem;border:1px solid #ffffff8c;border-radius:50%;pointer-events:none}
+.lottery-wheel-pointer{position:absolute;z-index:3;top:-.15rem;left:50%;width:0;height:0;transform:translateX(-50%);border-left:.85rem solid transparent;border-right:.85rem solid transparent;border-top:1.45rem solid #7e2438;filter:drop-shadow(0 2px 2px #40212c66)}
+.lottery-wheel-hub{position:absolute;z-index:2;top:50%;left:50%;display:grid;place-items:center;width:3.7rem;aspect-ratio:1;transform:translate(-50%,-50%);border:.32rem solid #fff;border-radius:50%;background:#9e3447;color:#ffe6a5;font-size:1.6rem;box-shadow:0 .15rem .6rem #39202e55}
+.lottery-wheel-label{position:absolute;top:50%;left:50%;width:6rem;overflow:hidden;color:#fff;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-size:clamp(.48rem,1.15vw,.75rem);font-weight:800;line-height:1.1;text-shadow:0 1px 3px #24141bcc;transform:translate(-50%,-50%) rotate(var(--angle)) translateY(-11.1rem) rotate(calc(-1 * var(--angle)))}
+.lottery-wheel-result{grid-column:1/-1;text-align:center;color:#7f2639;font-size:1.2rem;font-weight:800}
+@media(max-width:760px){.lottery-event{grid-template-columns:1fr;padding:1.25rem;gap:.75rem}.lottery-wheel-wrap{width:min(82vw,25rem)}.lottery-wheel-label{font-size:clamp(.46rem,2vw,.7rem);transform:translate(-50%,-50%) rotate(var(--angle)) translateY(-9rem) rotate(calc(-1 * var(--angle)))}.lottery-wheel-result{grid-column:auto}}
+@media(max-width:420px){.lottery-wheel-wrap{width:86vw}.lottery-wheel-label{width:4.7rem;transform:translate(-50%,-50%) rotate(var(--angle)) translateY(-7.4rem) rotate(calc(-1 * var(--angle)))}.lottery-wheel-hub{width:3rem}}

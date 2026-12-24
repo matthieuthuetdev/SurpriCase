@@ -57,6 +57,17 @@ final class AppController
         ]);
     }
 
+    #[Route('/loterie/tirage', name: 'lottery_draw_state', methods: ['GET'])]
+    public function lotteryDrawState(): Response
+    {
+        // This lets a homepage kept open before 23:00 start the persisted draw
+        // at the scheduled time without requiring a background cron job.
+        $this->lotteryDraw->drawIfDue();
+        $response = $this->json($this->lotteryDraw->state());
+        $response->headers->set('Cache-Control', 'no-store, private');
+        return $response;
+    }
+
     #[Route('/coffre/tenter', name: 'chest_begin', methods: ['POST'])]
     public function chestBegin(Request $request): Response
     {

@@ -5,8 +5,13 @@
  * whenever a change is published.
  */
 return [
-    'current' => '1.26.0',
+    'current' => '1.27.0',
     'releases' => [
+        [
+            'version' => '1.27.0',
+            'date' => '2026-12-24',
+            'summary' => 'Roue du tirage synchronisée pendant dix minutes, avec un segment par ticket, sélection persistée, compte à rebours et consignes de contact du gagnant.',
+        ],
         [
             'version' => '1.26.0',
             'date' => '2026-12-24',

@@ -31,4 +31,21 @@ try {
 }
 expectDraw($threw, 'Un rang dépassant le nombre de tickets doit être refusé.');
 
-echo "OK : le tirage pondéré sélectionne chaque participant en fonction de ses tickets et refuse un rang impossible.\n";
+$wheelParticipants = [
+    ['user_id' => 12, 'display_name' => 'Alice Example', 'ticket_count' => 2],
+    ['user_id' => 34, 'display_name' => 'Bob Example', 'ticket_count' => 3],
+];
+$entries = LotteryDrawService::expandEntries($wheelParticipants);
+expectDraw(count($entries) === 5, 'La roue doit contenir exactement un segment par ticket.');
+expectDraw(array_column($entries, 'display_name') === [
+    'Alice Example', 'Alice Example', 'Bob Example', 'Bob Example', 'Bob Example',
+], 'La roue doit répéter chaque nom selon son nombre de tickets.');
+expectDraw($entries[0]['user_id'] === 12 && $entries[2]['user_id'] === 34, 'Chaque segment doit rester lié au compte du ticket correspondant.');
+
+for ($segment = 0; $segment < count($entries); ++$segment) {
+    $rotation = LotteryDrawService::targetRotationDegrees(count($entries), $segment);
+    $pointerAngle = fmod($rotation + (($segment + 0.5) * (360 / count($entries))), 360);
+    expectDraw(min($pointerAngle, 360 - $pointerAngle) < 0.000001, 'La roue doit arrêter le centre du segment gagnant sous le pointeur.');
+}
+
+echo "OK : tirage pondéré, segments répétés par ticket et arrêt déterministe sur le segment gagnant.\n";

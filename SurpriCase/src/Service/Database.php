@@ -103,10 +103,22 @@ final class Database
                 id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
                 scheduled_at DATETIME NOT NULL,
                 drawn_at DATETIME NULL,
+                animation_started_at DATETIME NULL,
+                animation_ends_at DATETIME NULL,
                 winner_user_id INT UNSIGNED NULL,
+                winning_segment INT UNSIGNED NULL,
                 total_tickets INT UNSIGNED NOT NULL DEFAULT 0,
                 participant_count INT UNSIGNED NOT NULL DEFAULT 0,
                 CONSTRAINT fk_lottery_draw_winner FOREIGN KEY (winner_user_id) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS lottery_draw_entries (
+                draw_id TINYINT UNSIGNED NOT NULL,
+                segment_index INT UNSIGNED NOT NULL,
+                user_id INT UNSIGNED NOT NULL,
+                display_name VARCHAR(241) NOT NULL,
+                PRIMARY KEY (draw_id, segment_index),
+                INDEX idx_lottery_draw_entry_user (draw_id, user_id),
+                CONSTRAINT fk_lottery_draw_entry_draw FOREIGN KEY (draw_id) REFERENCES lottery_draws(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS lottery_draw_notifications (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -679,10 +691,19 @@ final class Database
         if ($startDate->format('H:i:s') >= '22:25:00') $startDate = $startDate->modify('+1 day');
         $startAt = $startDate->setTime(22, 25)->format('Y-m-d H:i:s');
         $this->pdo->prepare('INSERT IGNORE INTO lottery_settings (id, starts_at) VALUES (1, ?)')->execute([$startAt]);
-        $drawAt = (new \DateTimeImmutable('2026-12-25 00:00:00', new \DateTimeZone('Europe/Paris')))
+        $drawAtSetting = $this->setting('LOTTERY_DRAW_AT') ?: '2026-12-25 23:00:00';
+        $drawAt = (new \DateTimeImmutable($drawAtSetting, new \DateTimeZone('Europe/Paris')))
             ->setTimezone(new \DateTimeZone('UTC'))
             ->format('Y-m-d H:i:s');
         $this->pdo->prepare('INSERT IGNORE INTO lottery_draws (id, scheduled_at) VALUES (1, ?)')->execute([$drawAt]);
+        $this->ensureColumn('lottery_draws', 'animation_started_at', 'DATETIME NULL');
+        $this->ensureColumn('lottery_draws', 'animation_ends_at', 'DATETIME NULL');
+        $this->ensureColumn('lottery_draws', 'winning_segment', 'INT UNSIGNED NULL');
+        $scheduleMigration = $this->pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)');
+        $scheduleMigration->execute(['2026_12_lottery_draw_schedule']);
+        if ($scheduleMigration->rowCount() === 1) {
+            $this->pdo->prepare('UPDATE lottery_draws SET scheduled_at = ? WHERE id = 1 AND drawn_at IS NULL')->execute([$drawAt]);
+        }
 
         $this->ensureColumn('lottery_settings', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
         $this->pdo->exec('UPDATE lottery_settings SET is_active = 0 WHERE id = 1');

@@ -11,6 +11,7 @@
   <link href="<?= $e($url('/styles/recipient.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/orders.css')) ?>" rel="stylesheet">
   <link href="<?= $e($url('/styles/chest.css')) ?>?v=<?= $e($appVersion) ?>" rel="stylesheet">
+  <link href="<?= $e($url('/styles/lottery.css')) ?>?v=<?= $e($appVersion) ?>" rel="stylesheet">
 </head>
 <body>
 <?php if (!empty($supportControl)): ?><div class="alert alert-danger rounded-0 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2"><div><strong>Mode contrôle de compte actif</strong> · vous consultez le compte de <?= $e($supportControl['target_first_name'].' '.$supportControl['target_last_name']) ?>. Les pages et actions sont journalisées, sans enregistrer le contenu des champs.</div><form method="post" action="<?= $e($url('/administration/controle/arreter')) ?>"><input type="hidden" name="_token" value="<?= $e($token) ?>"><button class="btn btn-sm btn-dark" type="submit">Arrêter le contrôle</button></form></div><?php endif ?>

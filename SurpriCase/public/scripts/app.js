@@ -201,3 +201,149 @@ function updateCart(form) {
 }
 
 document.querySelectorAll('[data-cart-form]').forEach(updateCart);
+
+(() => {
+  const event = document.querySelector('[data-lottery-draw]');
+  if (!event) return;
+
+  const endpoint = event.dataset.stateUrl;
+  const message = event.querySelector('[data-lottery-message]');
+  let countdown = event.querySelector('[data-lottery-countdown]');
+  const wheelWrap = event.querySelector('[data-lottery-wheel-wrap]');
+  const wheel = event.querySelector('[data-lottery-wheel]');
+  const result = event.querySelector('[data-lottery-result]');
+  const palette = ['#9e3447', '#c28b38', '#7d5368', '#b4534b', '#745071', '#bd7045', '#8e3441', '#a77a3d'];
+  let state = {status: event.dataset.status || 'upcoming', scheduledAtIso: event.dataset.scheduledAt || ''};
+  let serverOffsetMs = 0;
+  let entriesSignature = '';
+  let animationFrame = 0;
+  let stoppedPolling = false;
+  let pollingInterval = 0;
+
+  const formatRemaining = (milliseconds) => {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remainder = seconds % 60;
+    const clock = [hours, minutes, remainder].map((part) => String(part).padStart(2, '0')).join(':');
+    return days > 0 ? `${days} j ${clock}` : clock;
+  };
+
+  const setMessage = (prefix) => {
+    if (!message) return;
+    if (!countdown) {
+      countdown = document.createElement('strong');
+      countdown.dataset.lotteryCountdown = '';
+    }
+    message.replaceChildren(document.createTextNode(`${prefix} `), countdown);
+  };
+
+  const targetRotation = () => {
+    const rotation = Number(state.targetRotationDegrees);
+    return Number.isFinite(rotation) && rotation > 0 ? rotation : 360 * 10;
+  };
+
+  const renderWheel = () => {
+    const names = Array.isArray(state.entries) ? state.entries : [];
+    const signature = names.join('\u0000');
+    if (signature === entriesSignature || !wheel) return;
+    entriesSignature = signature;
+    wheel.replaceChildren();
+    if (!names.length) {
+      wheel.style.background = 'conic-gradient(#9e3447 0deg 360deg)';
+      return;
+    }
+
+    const segmentAngle = 360 / names.length;
+    const stops = names.map((_, index) => `${palette[index % palette.length]} ${index * segmentAngle}deg ${(index + 1) * segmentAngle}deg`);
+    wheel.style.background = `conic-gradient(${stops.join(',')})`;
+    const labels = document.createDocumentFragment();
+    names.forEach((name, index) => {
+      const label = document.createElement('span');
+      label.className = 'lottery-wheel-label';
+      label.textContent = name;
+      label.style.setProperty('--angle', `${(index + 0.5) * segmentAngle}deg`);
+      labels.append(label);
+    });
+    wheel.append(labels);
+    wheel.setAttribute('aria-label', `Roue du tirage au sort avec ${names.length} tickets.`);
+  };
+
+  const animateWheel = () => {
+    if (animationFrame) cancelAnimationFrame(animationFrame);
+    if (!wheel || !state.startedAtIso || !state.endsAtIso) return;
+    const start = Date.parse(state.startedAtIso);
+    const end = Date.parse(state.endsAtIso);
+    const finishRotation = targetRotation();
+
+    const frame = () => {
+      const now = Date.now() + serverOffsetMs;
+      const progress = Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start)));
+      const eased = 1 - Math.pow(1 - progress, 4);
+      wheel.style.transform = `rotate(${finishRotation * eased}deg)`;
+      if (progress < 1) animationFrame = requestAnimationFrame(frame);
+      else animationFrame = 0;
+    };
+    frame();
+  };
+
+  const paint = () => {
+    const now = Date.now() + serverOffsetMs;
+    const scheduled = state.scheduledAtIso ? Date.parse(state.scheduledAtIso) : NaN;
+    const ends = state.endsAtIso ? Date.parse(state.endsAtIso) : NaN;
+
+    if (state.status === 'upcoming') {
+      wheelWrap.hidden = true;
+      result.hidden = true;
+      if (countdown) countdown.textContent = Number.isFinite(scheduled) ? formatRemaining(scheduled - now) : 'bientôt';
+      setMessage('Le tirage commence dans');
+      return;
+    }
+
+    wheelWrap.hidden = false;
+    renderWheel();
+    animateWheel();
+    if (state.status === 'finished') {
+      result.hidden = false;
+      if (message) message.textContent = 'La roue a terminé son tour.';
+      result.textContent = state.winnerName
+        ? `Le gagnant du tirage est ${state.winnerName} ! Le résultat est également envoyé par e-mail.`
+        : 'Le tirage est terminé. Aucun ticket ne participait au tirage.';
+      return;
+    }
+
+    result.hidden = true;
+    if (countdown) countdown.textContent = Number.isFinite(ends) ? formatRemaining(ends - now) : '10:00';
+    setMessage('La roue tourne ! Elle s’arrêtera dans');
+  };
+
+  const poll = async () => {
+    if (stoppedPolling || !endpoint) return;
+    const requestStarted = Date.now();
+    try {
+      const response = await fetch(endpoint, {cache: 'no-store', headers: {'Accept': 'application/json'}});
+      if (!response.ok) throw new Error('État du tirage indisponible');
+      const nextState = await response.json();
+      const responseReceived = Date.now();
+      if (nextState.serverNowIso) {
+        serverOffsetMs = Date.parse(nextState.serverNowIso) - (requestStarted + responseReceived) / 2;
+      }
+      state = nextState;
+      paint();
+      if (state.status === 'finished') {
+        stoppedPolling = true;
+        if (pollingInterval) window.clearInterval(pollingInterval);
+      }
+    } catch (_) {
+      paint();
+    }
+  };
+
+  paint();
+  void poll();
+  pollingInterval = window.setInterval(() => {
+    paint();
+    void poll();
+  }, 2000);
+})();

@@ -293,11 +293,17 @@ final class Mailer
         $greetingHtml = $name !== '' ? '<p style="font-size:16px;line-height:1.6">Bonjour '.$safeName.',</p>' : '<p style="font-size:16px;line-height:1.6">Bonjour,</p>';
         $tickets = max(0, $ticketCount);
         if ($isWinner) {
+            $contactPhone = trim($this->setting('LOTTERY_CONTACT_PHONE'));
+            if ($contactPhone === '') {
+                throw new \RuntimeException('LOTTERY_CONTACT_PHONE doit être configuré avant l’envoi du résultat gagnant.');
+            }
+            $contactInstruction = 'Appelez Matthieu au '.$contactPhone.' pour vous manifester. S’il ne répond pas, laissez un message vocal en indiquant l’adresse e-mail de votre compte.';
+            $safeContactInstruction = htmlspecialchars($contactInstruction, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $subject = 'Vous avez gagné le tirage SurpriCase !';
-            $text = $greetingText."\n\nLe tirage au sort de SurpriCase a eu lieu : vous avez gagné le remboursement d’un calendrier ! Nous vous contacterons rapidement pour confirmer les modalités. Ce message vous annonce le gain ; le remboursement n’est pas déclenché automatiquement par cet e-mail.\n\nMerci d’avoir participé et bravo !\n\nL’équipe SurpriCase";
+            $text = $greetingText."\n\nLe tirage au sort de SurpriCase a eu lieu : vous avez gagné le remboursement d’un calendrier ! $contactInstruction Le remboursement sera organisé après échange avec vous ; il n’est pas déclenché automatiquement par cet e-mail.\n\nMerci d’avoir participé et bravo !\n\nL’équipe SurpriCase";
             $headline = 'Bravo, vous avez gagné !';
             $message = 'Le tirage au sort de SurpriCase vous a désigné(e) gagnant(e). Vous avez remporté le remboursement d’un calendrier.';
-            $detail = 'Nous vous contacterons rapidement pour confirmer les modalités. Cet e-mail annonce votre gain ; le remboursement n’est pas déclenché automatiquement par ce message.';
+            $detail = $safeContactInstruction.' Le remboursement sera organisé après échange avec vous ; il n’est pas déclenché automatiquement par cet e-mail.';
         } else {
             $subject = 'Résultat du tirage au sort SurpriCase';
             $text = $greetingText."\n\nLe tirage au sort SurpriCase a eu lieu. Malgré vos $tickets ticket(s), vous n’avez malheureusement pas gagné cette fois-ci. Merci d’avoir participé — peut-être une prochaine fois !\n\nL’équipe SurpriCase";
